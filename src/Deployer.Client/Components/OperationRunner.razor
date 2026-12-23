@@ -85,7 +85,7 @@
                     <div class="actions">
                         <button class="primary" disabled="@(_busy || (input.Kind != InputKind.Confirm && string.IsNullOrEmpty(_answer)))"
                                 @onclick="() => Submit(input)">
-                            Continue
+                            @(input.SubmitLabel ?? "Continue")
                         </button>
                     </div>
                 </div>

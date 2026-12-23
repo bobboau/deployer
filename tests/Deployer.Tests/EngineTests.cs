@@ -40,7 +40,7 @@ public class EngineTests
                     new() { Name = "builds", TypeKey = "source.list-builds" },
                     new() { Name = "build", TypeKey = "input.select", Config = new() { ["label"] = "Build", ["items"] = "${builds}" } },
                     new() { Name = "gate", TypeKey = "deploy.require-deployed", Config = new() { ["environment"] = Staging.ToString(), ["item"] = "${build}" } },
-                    new() { Name = "ok", TypeKey = "input.confirm", Config = new() { ["message"] = "Deploy ${build.label} to production?" } },
+                    new() { Name = "ok", TypeKey = "input.confirm", Config = new() { ["message"] = "Deploy ${build.label} to production?", ["button"] = "Publish ${build.label} to production" } },
                     new() { Name = "deploy", TypeKey = "deploy.artifact", Config = new() { ["environment"] = Production.ToString(), ["item"] = "${build}" } },
                 ],
             },
@@ -65,6 +65,7 @@ public class EngineTests
         Assert.Equal(RunStatus.WaitingForInput, run.Status);
         Assert.Equal(InputKind.Select, run.PendingInput!.Kind);
         Assert.Equal(["build:101", "build:102"], run.PendingInput.Options.Select(o => o.Value));
+        Assert.Null(run.PendingInput.SubmitLabel); // no button text configured: the UI says "Continue"
         Assert.Equal(StepStatus.WaitingForInput, run.Steps[1].Status);
 
         run = await app.Answer(run.Id, "build:102");
@@ -94,6 +95,7 @@ public class EngineTests
         promoted = await app.Answer(promoted.Id, "build:101");
         Assert.Equal(InputKind.Confirm, promoted.PendingInput!.Kind);
         Assert.Equal("Deploy Build 101 to production?", promoted.PendingInput.Message);
+        Assert.Equal("Publish Build 101 to production", promoted.PendingInput.SubmitLabel);
         promoted = await app.Answer(promoted.Id, "yes");
 
         Assert.Equal(RunStatus.Succeeded, promoted.Status);

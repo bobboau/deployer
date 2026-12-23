@@ -5,6 +5,19 @@ using Deployer.Shared;
 
 namespace Deployer.Core.Steps;
 
+internal static class InputFields
+{
+    /// <summary>What the button that answers a prompt says. It should name what pressing it causes.</summary>
+    public static FieldDescriptor Button(string placeholder) => new()
+    {
+        Key = "button", Label = "Button text", Placeholder = placeholder,
+        Help = "What the button says. Name what happens next (\"Publish to Dev\"), so nobody presses it thinking there is another step. Empty: \"Continue\".",
+    };
+
+    public static string? ButtonText(IStepContext context) =>
+        context.Config.GetString("button") is { } text && text.Trim().Length > 0 ? text.Trim() : null;
+}
+
 public sealed class SelectStep : IOperationStep
 {
     public StepTypeDescriptor Descriptor { get; } = new()
@@ -22,6 +35,7 @@ public sealed class SelectStep : IOperationStep
                 Key = "items", Label = "Items", Kind = FieldKind.Expression, Required = true, Placeholder = "${builds}",
                 Help = "The list to choose from: the output of a fetch step.",
             },
+            InputFields.Button("Deploy"),
         ],
     };
 
@@ -47,6 +61,7 @@ public sealed class SelectStep : IOperationStep
             Kind = InputKind.Select,
             Label = context.Config.RequireString("label"),
             Options = options,
+            SubmitLabel = InputFields.ButtonText(context),
         }));
     }
 
@@ -92,6 +107,7 @@ public sealed class ConfirmStep : IOperationStep
                 Key = "message", Label = "Message", Kind = FieldKind.Multiline, Required = true,
                 Placeholder = "Deploy ${build.label} to production?",
             },
+            InputFields.Button("Deploy to production"),
         ],
     };
 
@@ -103,5 +119,6 @@ public sealed class ConfirmStep : IOperationStep
                 Kind = InputKind.Confirm,
                 Label = "Confirmation needed",
                 Message = context.Config.RequireString("message"),
+                SubmitLabel = InputFields.ButtonText(context),
             }));
 }

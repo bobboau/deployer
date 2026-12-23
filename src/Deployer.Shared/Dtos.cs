@@ -159,6 +159,8 @@ public sealed record PendingInput
     public required string Label { get; init; }
     public string? Message { get; init; }
     public IReadOnlyList<InputOption> Options { get; init; } = [];
+    /// <summary>What the button that answers says, when the step names it; otherwise the UI says "Continue".</summary>
+    public string? SubmitLabel { get; init; }
 }
 
 public sealed class SubmitInputRequest

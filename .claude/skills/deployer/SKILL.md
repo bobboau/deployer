@@ -110,6 +110,8 @@ and to which environment.
    - `kind: Select` → answer with the `value` of one of `options` (show the user the labels if the choice
      is theirs to make).
    - `kind: Confirm` → answer `"yes"` to continue; to decline, cancel the run.
+   - `submitLabel` is what the UI's button says for this prompt (the `button` field of the step). Read it:
+     it names what answering causes, such as "Publish to Prod".
 4. Repeat until `Succeeded`, `Failed` or `Cancelled`. On failure `error` has the reason and `logs` the detail.
 
 ## Writing a project
