@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deployer.Abstractions\Deployer.Abstractions.csproj" />
+    <ProjectReference Include="..\Deployer.Data\Deployer.Data.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>

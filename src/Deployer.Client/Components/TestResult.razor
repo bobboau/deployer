@@ -1,0 +1,13 @@
+@if (Busy)
+{
+    <span class="muted">Testing…</span>
+}
+else if (Result is not null)
+{
+    <span class="@(Result.Ok ? "test-ok" : "test-failed")">@(Result.Ok ? "✓" : "✕") @Result.Message</span>
+}
+
+@code {
+    [Parameter] public TestResultDto? Result { get; set; }
+    [Parameter] public bool Busy { get; set; }
+}

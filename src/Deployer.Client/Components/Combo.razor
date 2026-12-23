@@ -1,0 +1,186 @@
+@* A combobox: pick from named choices, filter by typing, or (when allowed) type a value that is not listed.
+   Choices are either given (Options) or fetched the first time the box is opened (Loader).
+   This is the standard control wherever a value has a known set of choices: prefer it to a plain text
+   box, and always give choices a human-readable Label, with the identifier in Description. *@
+
+<div class="combo">
+    <input id="@Id" type="text" role="combobox" aria-expanded="@(_open ? "true" : "false")" aria-autocomplete="list"
+           aria-controls="@($"{Id}-list")" autocomplete="off" spellcheck="false" placeholder="@Placeholder" value="@_text"
+           @oninput="OnInput" @onfocus="OnFocus" @onblur="OnBlur" @onkeydown="OnKey" />
+    @if (_open)
+    {
+        <ul id="@($"{Id}-list")" class="combo-list" role="listbox">
+            @if (_loading)
+            {
+                <li class="combo-note">Loading choices…</li>
+            }
+            else
+            {
+                @if (!string.IsNullOrEmpty(_message))
+                {
+                    <li class="combo-note">@_message@(AllowFreeText ? " You can type the value instead." : "")</li>
+                }
+                var shown = Shown();
+                @for (var i = 0; i < shown.Count; i++)
+                {
+                    var option = shown[i];
+                    <li role="option" aria-selected="@(option.Value == Value ? "true" : "false")"
+                        class="@(i == _active ? "combo-option active" : "combo-option")"
+                        @onmousedown:preventDefault="true" @onclick="() => Pick(option)">
+                        <span>@option.Label</span>
+                        @if (!string.IsNullOrEmpty(option.Description) && option.Description != option.Label)
+                        {
+                            <small>@option.Description</small>
+                        }
+                    </li>
+                }
+                @if (shown.Count == 0 && string.IsNullOrEmpty(_message) && _typing && _text.Length > 0)
+                {
+                    <li class="combo-note">@(AllowFreeText ? $"No listed choice matches. \"{_text}\" will be used as typed." : "No choice matches.")</li>
+                }
+            }
+        </ul>
+    }
+    @if (!_open && Selected is { } selected && selected.Value != selected.Label)
+    {
+        <small class="combo-value">@selected.Value</small>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public string? Value { get; set; }
+    /// <summary>A label already known for Value, shown until the choices have been loaded.</summary>
+    [Parameter] public string? Display { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public IReadOnlyList<FieldOption>? Options { get; set; }
+    [Parameter] public Func<Task<LookupResultDto>>? Loader { get; set; }
+    /// <summary>When this changes, loaded choices are discarded: what they depend on has changed.</summary>
+    [Parameter] public string? ReloadKey { get; set; }
+    [Parameter] public bool AllowFreeText { get; set; } = true;
+    /// <summary>Raised with the chosen option; for typed text, an option whose value and label are that text.</summary>
+    [Parameter] public EventCallback<FieldOption> Changed { get; set; }
+
+    private IReadOnlyList<FieldOption>? _loaded;
+    private string? _loadedFor;
+    private string? _message;
+    private string _text = "";
+    private bool _open, _loading, _typing, _focused;
+    private int _active = -1;
+
+    private IReadOnlyList<FieldOption> All => Options ?? _loaded ?? [];
+
+    private FieldOption? Selected => string.IsNullOrEmpty(Value)
+        ? null
+        : All.FirstOrDefault(o => o.Value == Value) ?? (string.IsNullOrEmpty(Display) ? null : new FieldOption(Value, Display));
+
+    protected override void OnParametersSet()
+    {
+        if (Loader is not null && _loadedFor != ReloadKey)
+        {
+            _loaded = null;
+            _message = null;
+        }
+        if (!_focused) _text = Selected?.Label ?? Value ?? "";
+    }
+
+    private List<FieldOption> Shown()
+    {
+        var all = All;
+        if (!_typing || _text.Length == 0) return [.. all.Take(200)];
+        return [.. all.Where(o => Matches(o.Label) || Matches(o.Value) || Matches(o.Description)).Take(200)];
+
+        bool Matches(string? candidate) => candidate?.Contains(_text, StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    private async Task OnFocus()
+    {
+        _focused = true;
+        _open = true;
+        _typing = false;
+        _active = -1;
+        if (Loader is null || _loaded is not null || _loading) return;
+
+        _loading = true;
+        _message = null;
+        var key = ReloadKey;
+        try
+        {
+            var result = await Loader();
+            _loaded = result.Options;
+            _message = result.Message;
+        }
+        catch (ApiException ex)
+        {
+            _loaded = [];
+            _message = ex.Message;
+        }
+        _loadedFor = key;
+        _loading = false;
+        if (!_typing && !_focused) _text = Selected?.Label ?? Value ?? "";
+    }
+
+    private void OnInput(ChangeEventArgs e)
+    {
+        _text = e.Value?.ToString() ?? "";
+        _typing = true;
+        _open = true;
+        _active = Shown().Count > 0 ? 0 : -1;
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        var shown = Shown();
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                _open = true;
+                if (shown.Count > 0) _active = (_active + 1) % shown.Count;
+                break;
+            case "ArrowUp":
+                if (shown.Count > 0) _active = (_active - 1 + shown.Count) % shown.Count;
+                break;
+            case "Enter" when _open && _active >= 0 && _active < shown.Count:
+                await Pick(shown[_active]);
+                break;
+            case "Enter":
+                await Commit();
+                _open = false;
+                break;
+            case "Escape":
+                _open = false;
+                _typing = false;
+                _text = Selected?.Label ?? Value ?? "";
+                break;
+        }
+    }
+
+    private async Task OnBlur()
+    {
+        _focused = false;
+        _open = false;
+        await Commit();
+    }
+
+    /// <summary>Settles what was typed: a listed choice if it names one, otherwise free text where allowed.</summary>
+    private async Task Commit()
+    {
+        if (!_typing) return;
+        _typing = false;
+        var typed = _text.Trim();
+        var match = All.FirstOrDefault(o => string.Equals(o.Label, typed, StringComparison.OrdinalIgnoreCase))
+                    ?? All.FirstOrDefault(o => string.Equals(o.Value, typed, StringComparison.OrdinalIgnoreCase));
+        if (match is not null) await Pick(match);
+        else if (AllowFreeText || typed.Length == 0) await Pick(new FieldOption(typed, typed));
+        else _text = Selected?.Label ?? Value ?? "";
+    }
+
+    private async Task Pick(FieldOption option)
+    {
+        _typing = false;
+        _open = false;
+        _text = option.Label;
+        Value = option.Value;
+        await Changed.InvokeAsync(option);
+    }
+}

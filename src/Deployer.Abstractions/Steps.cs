@@ -1,0 +1,103 @@
+using System.Text.Json.Nodes;
+using Deployer.Shared;
+
+namespace Deployer.Abstractions;
+
+/// <summary>
+/// One kind of action an operation can contain. Steps are the unit of behaviour in this application:
+/// a new capability is a new step type, never a special case in the engine, the API or the UI.
+/// </summary>
+public interface IOperationStep
+{
+    StepTypeDescriptor Descriptor { get; }
+
+    /// <summary>
+    /// Runs the step. A step that needs the user returns <see cref="StepResult.AwaitInput"/>; the engine
+    /// pauses the run and calls this again, with <see cref="IStepContext.Input"/> set, once they answer.
+    /// </summary>
+    Task<StepResult> ExecuteAsync(IStepContext context, CancellationToken ct);
+
+    /// <summary>Live choices for one of the step's fields marked Lookup, while the operation is being edited.</summary>
+    Task<IReadOnlyList<FieldOption>> LookupAsync(IStepLookupContext context, string fieldKey, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<FieldOption>>([]);
+}
+
+/// <summary>What a step can draw on to offer choices at design time: no run exists yet.</summary>
+public interface IStepLookupContext
+{
+    /// <summary>The step's values as typed so far. References are not resolved: nothing has run.</summary>
+    IReadOnlyDictionary<string, string?> Values { get; }
+    /// <summary>The project's source as currently configured.</summary>
+    ISourceAccess Source { get; }
+}
+
+public abstract record StepResult
+{
+    private StepResult() { }
+
+    /// <param name="Output">Stored under the step's name for later steps to reference.</param>
+    /// <param name="Summary">Short text shown next to the step in the run view.</param>
+    public sealed record Completed(JsonNode? Output = null, string? Summary = null) : StepResult;
+
+    public sealed record AwaitInput(PendingInput Input) : StepResult;
+}
+
+/// <summary>A step failure whose message is shown to the user as the reason the run failed.</summary>
+public class StepFailedException(string message) : Exception(message);
+
+public interface IStepContext
+{
+    Guid RunId { get; }
+    IStepConfig Config { get; }
+    /// <summary>The user's answer when the step is resumed after <see cref="StepResult.AwaitInput"/>; otherwise null.</summary>
+    string? Input { get; }
+    void Log(string message);
+    /// <summary>The project's source, whichever provider that is.</summary>
+    ISourceAccess Source { get; }
+    /// <summary>The project's deployment environments, whichever providers they use.</summary>
+    IDeploymentAccess Deployments { get; }
+}
+
+/// <summary>The step's configured values, with <c>${step.path}</c> references to earlier outputs resolved.</summary>
+public interface IStepConfig
+{
+    /// <summary>The value as text, references interpolated. Null when blank.</summary>
+    string? GetString(string key);
+    string RequireString(string key);
+    bool GetBool(string key, bool fallback = false);
+    int GetInt(string key, int fallback);
+    /// <summary>The value as JSON. A value that is exactly one reference yields the referenced node itself.</summary>
+    JsonNode? GetValue(string key);
+    /// <summary>The referenced value as a <see cref="SourceItem"/>; fails clearly when it is not one.</summary>
+    SourceItem RequireItem(string key);
+    Guid RequireEnvironment(string key);
+}
+
+public interface ISourceAccess
+{
+    Task<IReadOnlyList<SourceItem>> ListReleasesAsync(SourceQuery query, CancellationToken ct);
+    Task<IReadOnlyList<SourceItem>> ListBuildsAsync(SourceQuery query, CancellationToken ct);
+    Task<IReadOnlyList<SourceItem>> ListTagsAsync(SourceQuery query, CancellationToken ct);
+    Task<IReadOnlyList<FieldOption>> ListBranchesAsync(CancellationToken ct);
+}
+
+public sealed record DeployRequest
+{
+    public required Guid EnvironmentId { get; init; }
+    public required SourceItem Item { get; init; }
+    /// <summary>Name or * wildcard pattern choosing one of the item's artifacts. Optional when it has exactly one.</summary>
+    public string? ArtifactPattern { get; init; }
+    /// <summary>When the artifact is an archive holding exactly one archive, deploy the inner one.</summary>
+    public bool UnwrapInnerArchive { get; init; }
+}
+
+public interface IDeploymentAccess
+{
+    string EnvironmentName(Guid environmentId);
+    /// <summary>Downloads the artifact, deploys it and records the result. Throws <see cref="StepFailedException"/> on failure.</summary>
+    Task DeployAsync(DeployRequest request, CancellationToken ct);
+    /// <summary>True when this item has been deployed successfully to the environment before.</summary>
+    Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct);
+    /// <summary>Items successfully deployed to the environment, most recent first, each once.</summary>
+    Task<IReadOnlyList<SourceItem>> ListDeployedAsync(Guid environmentId, int limit, CancellationToken ct);
+}

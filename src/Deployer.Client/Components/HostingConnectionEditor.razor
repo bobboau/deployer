@@ -1,0 +1,115 @@
+@inject Api Api
+
+@* Creates or edits one hosting connection. Fields and credential types come from the hosting provider's descriptor. *@
+
+<div class="panel">
+    <div class="field">
+        <label for="host-name-@_uid">Name *</label>
+        <input id="host-name-@_uid" type="text" @bind="Connection.Name" placeholder="What you will recognise it by" />
+    </div>
+    @if (Connection.Id == Guid.Empty)
+    {
+        <div class="field">
+            <label for="host-provider-@_uid">Hosting service *</label>
+            <select id="host-provider-@_uid" value="@Connection.ProviderKey" @onchange="e => SetProvider(e.Value?.ToString())">
+                <option value="">Choose…</option>
+                @foreach (var option in Catalog.HostingProviders)
+                {
+                    <option value="@option.Key">@option.DisplayName</option>
+                }
+            </select>
+        </div>
+    }
+    @if (Provider is not null)
+    {
+        @if (!string.IsNullOrEmpty(Provider.Description))
+        {
+            <p class="hint">@Provider.Description</p>
+        }
+        @* The credential comes first: the fields below are looked up with it. *@
+        <CredentialPicker Id="@($"host-credential-{_uid}")" Provider="Provider" Catalog="Catalog" Credentials="Credentials"
+                          @bind-Value="Connection.CredentialId" />
+        <ConfigForm Fields="Provider.Fields" Values="Connection.Config" IdPrefix="@($"host-{_uid}")"
+                    Lookup="Lookup" LookupScope="@Connection.CredentialId?.ToString()" />
+    }
+    <Errors Messages="_errors" />
+    <div class="actions">
+        <button class="primary" disabled="@(_busy || Provider is null)" @onclick="Save">Save connection</button>
+        <button disabled="@(_busy || Provider is null)" @onclick="Test">Test connection</button>
+        <button disabled="@_busy" @onclick="Cancelled">Cancel</button>
+        <TestResult Result="_test" Busy="_testing" />
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HostingConnectionDto Connection { get; set; } = new();
+    [Parameter, EditorRequired] public CatalogDto Catalog { get; set; } = default!;
+    [Parameter, EditorRequired] public List<CredentialDto> Credentials { get; set; } = [];
+    [Parameter] public EventCallback<HostingConnectionDto> Saved { get; set; }
+    [Parameter] public EventCallback Cancelled { get; set; }
+
+    private readonly string _uid = Guid.NewGuid().ToString("N")[..8];
+    private IReadOnlyList<string>? _errors;
+    private TestResultDto? _test;
+    private bool _busy, _testing;
+
+    private ProviderDescriptor? Provider => Catalog.HostingProviders.FirstOrDefault(p => p.Key == Connection.ProviderKey);
+
+    protected override void OnParametersSet()
+    {
+        if (Connection.Id == Guid.Empty && Connection.ProviderKey.Length == 0 && Catalog.HostingProviders.Count == 1)
+            Connection.ProviderKey = Catalog.HostingProviders[0].Key;
+    }
+
+    private Task<LookupResultDto> Lookup(FieldDescriptor field) => Api.LookupAsync("hosting", new LookupRequest
+    {
+        Key = Connection.ProviderKey, Field = field.Key, Values = Connection.Config, CredentialId = Connection.CredentialId,
+    });
+
+    private void SetProvider(string? key)
+    {
+        Connection.ProviderKey = key ?? "";
+        Connection.Config = [];
+        Connection.CredentialId = null;
+        _test = null;
+    }
+
+    private async Task Test()
+    {
+        _testing = true;
+        _test = null;
+        try
+        {
+            _test = await Api.TestHostingConnectionAsync(new TestSourceRequest
+            {
+                ProviderKey = Connection.ProviderKey, Config = Connection.Config, CredentialId = Connection.CredentialId,
+            });
+        }
+        catch (ApiException ex)
+        {
+            _test = new TestResultDto(false, ex.Message);
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private async Task Save()
+    {
+        _busy = true;
+        _errors = null;
+        try
+        {
+            await Saved.InvokeAsync(await Api.SaveHostingConnectionAsync(Connection));
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

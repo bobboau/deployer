@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Referenced by the Blazor WebAssembly client: keep this project free of server-only dependencies. -->
+
+</Project>

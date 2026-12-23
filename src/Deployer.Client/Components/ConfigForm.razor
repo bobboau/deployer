@@ -1,0 +1,127 @@
+@* Renders a form for any list of FieldDescriptors. This is how every provider, credential type and step
+   type gets its settings UI: there are no provider-specific forms, and there must never be. *@
+
+@foreach (var field in Fields.Where(f => f.Kind != FieldKind.Hidden))
+{
+    var id = $"{IdPrefix}-{field.Key}";
+    var value = Values.GetValueOrDefault(field.Key);
+    <div class="field @(field.Kind == FieldKind.Boolean ? "field-check" : "")">
+        @if (field.Kind == FieldKind.Boolean)
+        {
+            <input id="@id" type="checkbox" checked="@(value == "true")"
+                   @onchange="e => SetBool(field, e)" />
+            <label for="@id">@field.Label</label>
+        }
+        else
+        {
+            <label for="@id">@field.Label@(field.Required ? " *" : "")</label>
+            @if (field.Lookup && Lookup is not null)
+            {
+                <Combo Id="@id" Value="@value" Placeholder="@field.Placeholder"
+                       Display="@(field.StoreLabelAs is { } labelKey ? Values.GetValueOrDefault(labelKey) : null)"
+                       Loader="() => Lookup(field)" ReloadKey="@ReloadKey(field)" Changed="option => SetChoice(field, option)" />
+            }
+            else @switch (field.Kind)
+            {
+                case FieldKind.Select:
+                    <select id="@id" value="@value" @onchange="e => Set(field, e.Value?.ToString())">
+                        <option value="">@(field.Required ? "Choose…" : "(none)")</option>
+                        @foreach (var option in field.Options)
+                        {
+                            <option value="@option.Value">@option.Label</option>
+                        }
+                    </select>
+                    break;
+                case FieldKind.Environment:
+                    <select id="@id" value="@value" @onchange="e => Set(field, e.Value?.ToString())">
+                        <option value="">Choose an environment…</option>
+                        @foreach (var environment in Environments)
+                        {
+                            <option value="@environment.Id.ToString()">@(string.IsNullOrWhiteSpace(environment.Name) ? "(unnamed environment)" : environment.Name)</option>
+                        }
+                    </select>
+                    break;
+                case FieldKind.Multiline:
+                    <textarea id="@id" rows="3" placeholder="@field.Placeholder" value="@value"
+                              @onchange="e => Set(field, e.Value?.ToString())"></textarea>
+                    break;
+                case FieldKind.Secret:
+                    <input id="@id" type="password" autocomplete="new-password" value="@value"
+                           placeholder="@(SecretsSet.Contains(field.Key) ? "Stored. Leave blank to keep it." : field.Placeholder)"
+                           @onchange="e => Set(field, e.Value?.ToString())" />
+                    break;
+                case FieldKind.Number:
+                    <input id="@id" type="number" class="narrow" placeholder="@field.Placeholder" value="@value"
+                           @onchange="e => Set(field, e.Value?.ToString())" />
+                    break;
+                case FieldKind.Expression:
+                    <input id="@id" type="text" class="mono" list="@($"{id}-refs")" placeholder="@field.Placeholder" value="@value"
+                           autocomplete="off" spellcheck="false" @onchange="e => Set(field, e.Value?.ToString())" />
+                    <datalist id="@($"{id}-refs")">
+                        @foreach (var reference in References)
+                        {
+                            <option value="@($"${{{reference}}}")"></option>
+                        }
+                    </datalist>
+                    break;
+                default:
+                    <input id="@id" type="text" placeholder="@field.Placeholder" value="@value"
+                           @onchange="e => Set(field, e.Value?.ToString())" />
+                    break;
+            }
+        }
+        @if (!string.IsNullOrEmpty(field.Help))
+        {
+            <small>@field.Help</small>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<FieldDescriptor> Fields { get; set; } = [];
+    [Parameter, EditorRequired] public Dictionary<string, string?> Values { get; set; } = [];
+    /// <summary>Makes element ids unique when several forms are on one page.</summary>
+    [Parameter, EditorRequired] public string IdPrefix { get; set; } = "";
+    /// <summary>The project's environments, for Environment fields.</summary>
+    [Parameter] public IReadOnlyList<EnvironmentDto> Environments { get; set; } = [];
+    /// <summary>Names of earlier steps, offered as suggestions in Expression fields.</summary>
+    [Parameter] public IReadOnlyList<string> References { get; set; } = [];
+    /// <summary>Secret fields that already have a stored value.</summary>
+    [Parameter] public IReadOnlyCollection<string> SecretsSet { get; set; } = [];
+    [Parameter] public EventCallback Changed { get; set; }
+    /// <summary>
+    /// Fetches the live choices of a field marked Lookup, using the form's current values. When given, such
+    /// fields are comboboxes of names; without it they are plain inputs.
+    /// </summary>
+    [Parameter] public Func<FieldDescriptor, Task<LookupResultDto>>? Lookup { get; set; }
+    /// <summary>Identifies what lookups run against besides this form's values (credential, connection…), so choices reload when it changes.</summary>
+    [Parameter] public string? LookupScope { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        // A value that was never set takes the field's default, so what is saved is what is shown.
+        foreach (var field in Fields)
+        {
+            if (Values.ContainsKey(field.Key)) continue;
+            if (field.Default is not null) Values[field.Key] = field.Default;
+            else if (field.Kind == FieldKind.Boolean) Values[field.Key] = "false";
+        }
+    }
+
+    private string ReloadKey(FieldDescriptor field) =>
+        LookupScope + "|" + string.Join("|", field.DependsOn.Select(k => Values.GetValueOrDefault(k)));
+
+    private Task SetChoice(FieldDescriptor field, FieldOption option)
+    {
+        if (field.StoreLabelAs is { } labelKey) Values[labelKey] = option.Label == option.Value ? null : option.Label;
+        return Set(field, option.Value.Length == 0 ? null : option.Value);
+    }
+
+    private Task SetBool(FieldDescriptor field, ChangeEventArgs e) => Set(field, e.Value is true ? "true" : "false");
+
+    private Task Set(FieldDescriptor field, string? value)
+    {
+        Values[field.Key] = value;
+        return Changed.InvokeAsync();
+    }
+}

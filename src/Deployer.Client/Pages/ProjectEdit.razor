@@ -1,0 +1,429 @@
+@page "/projects/new"
+@page "/projects/{Id:guid}/edit"
+@inject Api Api
+@inject NavigationManager Navigation
+@inject IJSRuntime Js
+
+@* Everything here is generated from the catalog: provider lists, settings forms, credential choices and
+   step types. Do not add markup for a particular provider or step type. *@
+
+<PageTitle>@(Id is null ? "New project" : "Configure project") · Deployer</PageTitle>
+
+@if (_project is null || _catalog is null)
+{
+    <Errors Messages="_errors" />
+    @if (_errors is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    return;
+}
+
+<div class="page-head">
+    <h1>@(Id is null ? "New project" : $"Configure {_project.Name}")</h1>
+</div>
+
+<section class="card">
+    <h2>Project</h2>
+    <div class="field">
+        <label for="project-name">Name *</label>
+        <input id="project-name" type="text" @bind="_project.Name" />
+    </div>
+    <div class="field">
+        <label for="project-description">Description</label>
+        <input id="project-description" type="text" @bind="_project.Description" />
+    </div>
+</section>
+
+<section class="card">
+    <h2>Source</h2>
+    <p class="hint">Where this project's releases and builds come from.</p>
+    <div class="field">
+        <label for="source-provider">Provider *</label>
+        <select id="source-provider" value="@_project.SourceProviderKey" @onchange="e => SetSourceProvider(e.Value?.ToString())">
+            <option value="">Choose…</option>
+            @foreach (var provider in _catalog.SourceProviders)
+            {
+                <option value="@provider.Key">@provider.DisplayName</option>
+            }
+        </select>
+        @if (Source?.Description is { Length: > 0 } sourceDescription)
+        {
+            <small>@sourceDescription</small>
+        }
+    </div>
+    @if (Source is not null)
+    {
+        @* The credential comes first: the fields below are looked up with it. *@
+        <CredentialPicker Id="source-credential" Provider="Source" Catalog="_catalog" Credentials="_credentials"
+                          @bind-Value="_project.SourceCredentialId" />
+        <ConfigForm Fields="Source.Fields" Values="_project.SourceConfig" IdPrefix="source"
+                    Lookup="LookupSource" LookupScope="@_project.SourceCredentialId?.ToString()" />
+        <div class="actions">
+            <button disabled="@(_testing == "source")" @onclick="TestSource">Test connection</button>
+            <TestResult Result="@_tests.GetValueOrDefault("source")" Busy="@(_testing == "source")" />
+        </div>
+    }
+</section>
+
+<section class="card">
+    <h2>Environments</h2>
+    <p class="hint">
+        The places this project is deployed to. An environment points at a hosting connection, which holds
+        the account and sign-in, and adds only where in that service this project lives.
+    </p>
+    @foreach (var environment in _project.Environments)
+    {
+        var connection = _connections.FirstOrDefault(c => c.Id == environment.HostingConnectionId);
+        var targetTypes = connection is null ? [] : _catalog.TargetTypes.Where(t => t.HostingProviderKey == connection.ProviderKey).ToList();
+        var target = targetTypes.FirstOrDefault(t => t.Key == environment.TargetTypeKey);
+        var prefix = $"env-{environment.Id:N}";
+        <div class="panel" @key="environment">
+            <div class="panel-head">
+                <strong>@(string.IsNullOrWhiteSpace(environment.Name) ? "New environment" : environment.Name)</strong>
+                <button class="danger" @onclick="() => _project.Environments.Remove(environment)">Remove</button>
+            </div>
+            <div class="field">
+                <label for="@prefix-name">Name *</label>
+                <input id="@prefix-name" type="text" @bind="environment.Name" placeholder="Staging" />
+            </div>
+            <div class="field">
+                <label for="@prefix-connection">Hosting connection *</label>
+                <div class="row">
+                    <select id="@prefix-connection" value="@(environment.HostingConnectionId?.ToString() ?? "")"
+                            @onchange="e => SetConnection(environment, e.Value?.ToString())">
+                        <option value="">Choose…</option>
+                        @foreach (var option in _connections)
+                        {
+                            <option value="@option.Id.ToString()">@option.Name (@option.Summary)</option>
+                        }
+                    </select>
+                    @if (_newConnectionFor != environment)
+                    {
+                        <button type="button" @onclick="() => _newConnectionFor = environment">New connection…</button>
+                    }
+                </div>
+                <small>Shared with every other environment that uses it. Manage them under Hosting.</small>
+            </div>
+            @if (_newConnectionFor == environment)
+            {
+                <HostingConnectionEditor Connection="_newConnection" Catalog="_catalog" Credentials="_credentials"
+                                         Saved="c => ConnectionCreated(environment, c)" Cancelled="() => _newConnectionFor = null" />
+            }
+            @if (connection is not null)
+            {
+                <div class="field">
+                    <label for="@prefix-target">Deploys to *</label>
+                    <select id="@prefix-target" value="@environment.TargetTypeKey" @onchange="e => SetTargetType(environment, e.Value?.ToString())">
+                        <option value="">Choose…</option>
+                        @foreach (var option in targetTypes)
+                        {
+                            <option value="@option.Key">@option.DisplayName</option>
+                        }
+                    </select>
+                    @if (target?.Description is { Length: > 0 } targetDescription)
+                    {
+                        <small>@targetDescription</small>
+                    }
+                </div>
+            }
+            @if (target is not null)
+            {
+                <ConfigForm Fields="target.Fields" Values="environment.Config" IdPrefix="@prefix"
+                            Lookup="field => LookupTarget(environment, field)" LookupScope="@environment.HostingConnectionId?.ToString()" />
+                <div class="actions">
+                    <button disabled="@(_testing == prefix)" @onclick="() => TestEnvironment(environment, prefix)">Test target</button>
+                    <TestResult Result="@_tests.GetValueOrDefault(prefix)" Busy="@(_testing == prefix)" />
+                </div>
+            }
+        </div>
+    }
+    <button @onclick="AddEnvironment">Add environment</button>
+</section>
+
+<section class="card">
+    <h2>Operations</h2>
+    <p class="hint">
+        An operation is a sequence of steps that runs top to bottom. A step can fetch things, ask the person
+        running it to choose or confirm, or deploy. Each step has a name; a later step uses an earlier step's
+        result by writing <code>${name}</code>, or a part of it such as <code>${name.commitSha}</code>.
+    </p>
+    @foreach (var operation in _project.Operations)
+    {
+        var opPrefix = $"op-{operation.Id:N}";
+        <div class="panel" @key="operation">
+            <div class="panel-head">
+                <strong>@(string.IsNullOrWhiteSpace(operation.Name) ? "New operation" : operation.Name)</strong>
+                <span>
+                    <button disabled="@(operation == _project.Operations[0])" title="Move up" @onclick="() => Move(_project.Operations, operation, -1)">↑</button>
+                    <button disabled="@(operation == _project.Operations[^1])" title="Move down" @onclick="() => Move(_project.Operations, operation, 1)">↓</button>
+                    <button class="danger" @onclick="() => _project.Operations.Remove(operation)">Remove</button>
+                </span>
+            </div>
+            <div class="field">
+                <label for="@opPrefix-name">Name *</label>
+                <input id="@opPrefix-name" type="text" @bind="operation.Name" placeholder="Deploy to staging" />
+            </div>
+            <div class="field">
+                <label for="@opPrefix-description">Description</label>
+                <input id="@opPrefix-description" type="text" @bind="operation.Description" />
+            </div>
+
+            <ol class="steps-edit">
+                @for (var i = 0; i < operation.Steps.Count; i++)
+                {
+                    var step = operation.Steps[i];
+                    var index = i;
+                    var type = _catalog.StepTypes.FirstOrDefault(t => t.Key == step.TypeKey);
+                    var stepPrefix = $"{opPrefix}-s{index}";
+                    <li class="step-edit" @key="step">
+                        <div class="step-edit-head">
+                            <div class="field">
+                                <label for="@stepPrefix-type">Step @(index + 1) *</label>
+                                <select id="@stepPrefix-type" value="@step.TypeKey" @onchange="e => SetStepType(operation, step, e.Value?.ToString())">
+                                    <option value="">Choose what this step does…</option>
+                                    @foreach (var category in _catalog.StepTypes.GroupBy(t => t.Category))
+                                    {
+                                        <optgroup label="@category.Key">
+                                            @foreach (var option in category)
+                                            {
+                                                <option value="@option.Key">@option.DisplayName</option>
+                                            }
+                                        </optgroup>
+                                    }
+                                </select>
+                            </div>
+                            <div class="field">
+                                <label for="@stepPrefix-name">Name *</label>
+                                <input id="@stepPrefix-name" type="text" class="mono" @bind="step.Name" spellcheck="false" />
+                            </div>
+                            <span class="step-edit-buttons">
+                                <button disabled="@(index == 0)" title="Move up" @onclick="() => Move(operation.Steps, step, -1)">↑</button>
+                                <button disabled="@(index == operation.Steps.Count - 1)" title="Move down" @onclick="() => Move(operation.Steps, step, 1)">↓</button>
+                                <button class="danger" title="Remove step" @onclick="() => operation.Steps.Remove(step)">✕</button>
+                            </span>
+                        </div>
+                        @if (type is not null)
+                        {
+                            <p class="hint">
+                                @type.Description
+                                @if (type.Output is not null && !string.IsNullOrWhiteSpace(step.Name))
+                                {
+                                    <span> Result <code>${@step.Name}</code>: @type.Output</span>
+                                }
+                            </p>
+                            <ConfigForm Fields="type.Fields" Values="step.Config" IdPrefix="@stepPrefix"
+                                        Environments="_project.Environments" References="References(operation, index)"
+                                        Lookup="field => LookupStep(step, field)" LookupScope="@SourceScope" />
+                        }
+                    </li>
+                }
+            </ol>
+            <button @onclick="() => operation.Steps.Add(new StepDto())">Add step</button>
+        </div>
+    }
+    <button @onclick="() => _project.Operations.Add(new OperationDto { Id = Guid.NewGuid() })">Add operation</button>
+</section>
+
+<Errors Messages="_errors" />
+
+<div class="actions savebar">
+    <button class="primary" disabled="@_saving" @onclick="Save">@(Id is null ? "Create project" : "Save changes")</button>
+    <a class="button" href="@(Id is null ? "" : $"projects/{Id}")">Cancel</a>
+    @if (Id is not null)
+    {
+        <button class="danger push-right" disabled="@_saving" @onclick="Delete">Delete project</button>
+    }
+</div>
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+
+    private CatalogDto? _catalog;
+    private ProjectDto? _project;
+    private List<CredentialDto> _credentials = [];
+    private List<HostingConnectionDto> _connections = [];
+    private EnvironmentDto? _newConnectionFor;
+    private HostingConnectionDto _newConnection = new();
+    private IReadOnlyList<string>? _errors;
+    private readonly Dictionary<string, TestResultDto> _tests = [];
+    private string? _testing;
+    private bool _saving;
+
+    private ProviderDescriptor? Source => _catalog?.SourceProviders.FirstOrDefault(p => p.Key == _project?.SourceProviderKey);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            _catalog = await Api.CatalogAsync();
+            _credentials = await Api.CredentialsAsync();
+            _connections = await Api.HostingConnectionsAsync();
+            _project = Id is { } id ? await Api.ProjectAsync(id) : new ProjectDto();
+            if (Id is null && _catalog.SourceProviders.Count == 1) _project.SourceProviderKey = _catalog.SourceProviders[0].Key;
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+    }
+
+    private TestSourceRequest SourceRequest => new()
+    {
+        ProviderKey = _project!.SourceProviderKey, Config = _project.SourceConfig, CredentialId = _project.SourceCredentialId,
+    };
+
+    /// <summary>Changes whenever the source does, so step choices drawn from the source are reloaded.</summary>
+    private string SourceScope => $"{_project!.SourceProviderKey}|{_project.SourceCredentialId}|{string.Join("|", _project.SourceConfig.OrderBy(kv => kv.Key).Select(kv => kv.Value))}";
+
+    private Task<LookupResultDto> LookupSource(FieldDescriptor field) => Api.LookupAsync("source", new LookupRequest
+    {
+        Key = _project!.SourceProviderKey, Field = field.Key, Values = _project.SourceConfig, CredentialId = _project.SourceCredentialId,
+    });
+
+    private Task<LookupResultDto> LookupTarget(EnvironmentDto environment, FieldDescriptor field) => Api.LookupAsync("target", new LookupRequest
+    {
+        Key = environment.TargetTypeKey, Field = field.Key, Values = environment.Config, HostingConnectionId = environment.HostingConnectionId,
+    });
+
+    private Task<LookupResultDto> LookupStep(StepDto step, FieldDescriptor field) => Api.LookupAsync("step", new LookupRequest
+    {
+        Key = step.TypeKey, Field = field.Key, Values = step.Config, Source = SourceRequest,
+    });
+
+    private void SetSourceProvider(string? key)
+    {
+        _project!.SourceProviderKey = key ?? "";
+        _project.SourceConfig = [];
+        _project.SourceCredentialId = null;
+        _tests.Remove("source");
+    }
+
+    private void AddEnvironment()
+    {
+        // A project's environments usually live in the same hosting service: start from the previous one's.
+        var previous = _project!.Environments.LastOrDefault();
+        var environment = new EnvironmentDto { Id = Guid.NewGuid() };
+        _project.Environments.Add(environment);
+        if (previous?.HostingConnectionId is { } id)
+        {
+            SetConnection(environment, id.ToString());
+            if (previous.TargetTypeKey.Length > 0) environment.TargetTypeKey = previous.TargetTypeKey;
+        }
+        else if (_connections.Count == 1)
+        {
+            SetConnection(environment, _connections[0].Id.ToString());
+        }
+    }
+
+    private void SetConnection(EnvironmentDto environment, string? value)
+    {
+        var before = _connections.FirstOrDefault(c => c.Id == environment.HostingConnectionId)?.ProviderKey;
+        environment.HostingConnectionId = Guid.TryParse(value, out var id) ? id : null;
+        var provider = _connections.FirstOrDefault(c => c.Id == environment.HostingConnectionId)?.ProviderKey;
+        if (provider == before) return; // same hosting service: the target settings still apply
+
+        var targetTypes = _catalog!.TargetTypes.Where(t => t.HostingProviderKey == provider).ToList();
+        SetTargetType(environment, targetTypes.Count == 1 ? targetTypes[0].Key : null);
+    }
+
+    private static void SetTargetType(EnvironmentDto environment, string? key)
+    {
+        environment.TargetTypeKey = key ?? "";
+        environment.Config = [];
+    }
+
+    private void ConnectionCreated(EnvironmentDto environment, HostingConnectionDto connection)
+    {
+        _connections.Add(connection);
+        _newConnectionFor = null;
+        _newConnection = new();
+        SetConnection(environment, connection.Id.ToString());
+    }
+
+    private static void SetStepType(OperationDto operation, StepDto step, string? key)
+    {
+        step.TypeKey = key ?? "";
+        step.Config = [];
+        if (!string.IsNullOrWhiteSpace(step.Name) || step.TypeKey.Length == 0) return;
+
+        // Suggest a name from the type's key, e.g. "x.list-builds" gives "list_builds", made unique.
+        var suggestion = new string([.. step.TypeKey[(step.TypeKey.LastIndexOf('.') + 1)..].Select(c => char.IsLetterOrDigit(c) ? c : '_')]);
+        var name = suggestion;
+        for (var n = 2; operation.Steps.Any(s => s != step && s.Name == name); n++) name = $"{suggestion}{n}";
+        step.Name = name;
+    }
+
+    /// <summary>Names of the earlier steps that produce a result, for expression suggestions.</summary>
+    private IReadOnlyList<string> References(OperationDto operation, int index) =>
+        [.. operation.Steps.Take(index)
+            .Where(s => !string.IsNullOrWhiteSpace(s.Name) && _catalog!.StepTypes.FirstOrDefault(t => t.Key == s.TypeKey)?.Output is not null)
+            .Select(s => s.Name.Trim())];
+
+    private static void Move<T>(List<T> list, T item, int by)
+    {
+        var from = list.IndexOf(item);
+        var to = from + by;
+        if (from < 0 || to < 0 || to >= list.Count) return;
+        list.RemoveAt(from);
+        list.Insert(to, item);
+    }
+
+    private Task TestSource() => Test("source", () => Api.TestSourceAsync(SourceRequest));
+
+    private Task TestEnvironment(EnvironmentDto environment, string key) => Test(key, () => Api.TestEnvironmentAsync(new TestEnvironmentRequest
+    {
+        HostingConnectionId = environment.HostingConnectionId, TargetTypeKey = environment.TargetTypeKey, Config = environment.Config,
+    }));
+
+    private async Task Test(string key, Func<Task<TestResultDto>> test)
+    {
+        _testing = key;
+        _tests.Remove(key);
+        try
+        {
+            _tests[key] = await test();
+        }
+        catch (ApiException ex)
+        {
+            _tests[key] = new TestResultDto(false, ex.Message);
+        }
+        finally
+        {
+            _testing = null;
+        }
+    }
+
+    private async Task Save()
+    {
+        _saving = true;
+        _errors = null;
+        try
+        {
+            var saved = Id is null ? await Api.CreateProjectAsync(_project!) : await Api.UpdateProjectAsync(_project!);
+            Navigation.NavigateTo($"projects/{saved.Id}");
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task Delete()
+    {
+        if (!await Js.InvokeAsync<bool>("confirm", $"Delete the project '{_project!.Name}', its operations and its run history?")) return;
+        try
+        {
+            await Api.DeleteProjectAsync(Id!.Value);
+            Navigation.NavigateTo("");
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+    }
+}

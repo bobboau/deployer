@@ -1,0 +1,221 @@
+using System.Text.Json.Serialization;
+
+namespace Deployer.Shared;
+
+public sealed class ProjectSummaryDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string SourceProviderName { get; set; } = "";
+    public string SourceSummary { get; set; } = "";
+    public List<string> Environments { get; set; } = [];
+    public int OperationCount { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>A whole project: source, environments and operations are saved together.</summary>
+public sealed class ProjectDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string SourceProviderKey { get; set; } = "";
+    public Dictionary<string, string?> SourceConfig { get; set; } = [];
+    public Guid? SourceCredentialId { get; set; }
+    public List<EnvironmentDto> Environments { get; set; } = [];
+    public List<OperationDto> Operations { get; set; } = [];
+}
+
+/// <summary>
+/// Maps a project onto a hosting connection: which connection, what kind of target there, and the few
+/// settings that identify this project's place in it. Sign-in and account details are on the connection.
+/// </summary>
+public sealed class EnvironmentDto
+{
+    /// <summary>Chosen by the client, so steps can refer to an environment before it is saved.</summary>
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public Guid? HostingConnectionId { get; set; }
+    public string TargetTypeKey { get; set; } = "";
+    public Dictionary<string, string?> Config { get; set; } = [];
+}
+
+/// <summary>A connection to a hosting service, independent of any project and shared by many environments.</summary>
+public sealed class HostingConnectionDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string ProviderKey { get; set; } = "";
+    public Dictionary<string, string?> Config { get; set; } = [];
+    public Guid? CredentialId { get; set; }
+    /// <summary>Read-only: a short description of the connection, and how many environments use it.</summary>
+    public string Summary { get; set; } = "";
+    public int EnvironmentCount { get; set; }
+}
+
+public sealed class TestEnvironmentRequest
+{
+    public Guid? HostingConnectionId { get; set; }
+    public string TargetTypeKey { get; set; } = "";
+    public Dictionary<string, string?> Config { get; set; } = [];
+}
+
+public sealed class OperationDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public List<StepDto> Steps { get; set; } = [];
+}
+
+public sealed class StepDto
+{
+    /// <summary>Unique within the operation; later steps read this step's output as <c>${name}</c>.</summary>
+    public string Name { get; set; } = "";
+    public string TypeKey { get; set; } = "";
+    public Dictionary<string, string?> Config { get; set; } = [];
+}
+
+public sealed class CredentialDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string TypeKey { get; set; } = "";
+    /// <summary>Secret fields are always blank when read. When saving, a blank secret keeps the stored value.</summary>
+    public Dictionary<string, string?> Values { get; set; } = [];
+    /// <summary>Keys of the secret fields that have a stored value.</summary>
+    public List<string> SecretsSet { get; set; } = [];
+}
+
+public sealed class TestSourceRequest
+{
+    public string ProviderKey { get; set; } = "";
+    public Dictionary<string, string?> Config { get; set; } = [];
+    public Guid? CredentialId { get; set; }
+}
+
+/// <summary>
+/// Asks for the live choices of one field. Which of the optional parts are needed depends on what the
+/// field belongs to: a source (credential), a hosting connection (credential), an environment's target
+/// (hosting connection), or an operation step (the project's source).
+/// </summary>
+public sealed class LookupRequest
+{
+    /// <summary>Key of the source provider, hosting provider, target type or step type that owns the field.</summary>
+    public string Key { get; set; } = "";
+    public string Field { get; set; } = "";
+    /// <summary>The form's current values, saved or not.</summary>
+    public Dictionary<string, string?> Values { get; set; } = [];
+    public Guid? CredentialId { get; set; }
+    public Guid? HostingConnectionId { get; set; }
+    /// <summary>For step fields: the project's source as currently configured.</summary>
+    public TestSourceRequest? Source { get; set; }
+}
+
+/// <summary>Choices for a field. When not Ok, Message says why and the user types the value instead.</summary>
+public sealed record LookupResultDto(bool Ok, string? Message, IReadOnlyList<FieldOption> Options);
+
+public sealed record TestResultDto(bool Ok, string Message);
+
+public sealed record ErrorDto(IReadOnlyList<string> Errors);
+
+[JsonConverter(typeof(JsonStringEnumConverter<RunStatus>))]
+public enum RunStatus
+{
+    Queued,
+    Running,
+    WaitingForInput,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<StepStatus>))]
+public enum StepStatus
+{
+    Pending,
+    Running,
+    WaitingForInput,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<InputKind>))]
+public enum InputKind
+{
+    Select,
+    Confirm,
+    Text,
+}
+
+public sealed record InputOption(string Value, string Label, string? Description = null);
+
+/// <summary>What a paused run is asking the user for.</summary>
+public sealed record PendingInput
+{
+    public InputKind Kind { get; init; }
+    public required string Label { get; init; }
+    public string? Message { get; init; }
+    public IReadOnlyList<InputOption> Options { get; init; } = [];
+}
+
+public sealed class SubmitInputRequest
+{
+    public string Value { get; set; } = "";
+}
+
+public sealed class RunSummaryDto
+{
+    public Guid Id { get; set; }
+    public Guid OperationId { get; set; }
+    public RunStatus Status { get; set; }
+    public DateTime StartedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+    public string? Error { get; set; }
+    public string? StartedBy { get; set; }
+}
+
+public sealed class RunDto
+{
+    public Guid Id { get; set; }
+    public Guid OperationId { get; set; }
+    public RunStatus Status { get; set; }
+    public DateTime StartedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+    public string? Error { get; set; }
+    public string? StartedBy { get; set; }
+    public List<RunStepDto> Steps { get; set; } = [];
+    public PendingInput? PendingInput { get; set; }
+    public List<RunLogDto> Logs { get; set; } = [];
+}
+
+public sealed class RunStepDto
+{
+    public string Name { get; set; } = "";
+    public string TypeName { get; set; } = "";
+    public StepStatus Status { get; set; }
+    /// <summary>Short text describing the step's output, e.g. "12 items" or the selected item's label.</summary>
+    public string? Summary { get; set; }
+}
+
+public sealed class RunLogDto
+{
+    public DateTime Timestamp { get; set; }
+    public int StepIndex { get; set; }
+    public string Message { get; set; } = "";
+    public bool IsError { get; set; }
+}
+
+public sealed class EnvironmentStatusDto
+{
+    public Guid EnvironmentId { get; set; }
+    public string Name { get; set; } = "";
+    public string HostingConnectionName { get; set; } = "";
+    public string TargetTypeName { get; set; } = "";
+    public string Target { get; set; } = "";
+    public string? CurrentLabel { get; set; }
+    public DateTime? DeployedAt { get; set; }
+    public string? LastAttemptStatus { get; set; }
+}

@@ -1,0 +1,177 @@
+using Deployer.Abstractions;
+using Deployer.Data;
+using Deployer.Shared;
+using Microsoft.EntityFrameworkCore;
+
+namespace Deployer.Core.Engine;
+
+internal sealed class StepContext : IStepContext
+{
+    public required Guid RunId { get; init; }
+    public required IStepConfig Config { get; init; }
+    public required string? Input { get; init; }
+    public required Action<string> Logger { get; init; }
+    public required ISourceAccess Source { get; init; }
+    public required IDeploymentAccess Deployments { get; init; }
+
+    public void Log(string message) => Logger(message);
+}
+
+/// <summary>Binds the project's configured source to whichever provider implements it.</summary>
+internal sealed class SourceAccess(
+    string providerKey, IReadOnlyDictionary<string, string?> config, Guid? credentialId,
+    ProviderRegistry registry, CredentialService credentials) : ISourceAccess
+{
+    public SourceAccess(Project project, ProviderRegistry registry, CredentialService credentials)
+        : this(project.SourceProviderKey, CoreJson.ReadConfig(project.SourceConfigJson), project.SourceCredentialId, registry, credentials)
+    {
+    }
+
+    public ISourceProvider Provider { get; } = registry.RequireSource(providerKey);
+
+    public async Task<ProviderContext> ContextAsync(CancellationToken ct) =>
+        new(config, await credentials.ResolveAsync(credentialId, ct));
+
+    public async Task<IReadOnlyList<FieldOption>> ListBranchesAsync(CancellationToken ct) =>
+        await Provider.ListBranchesAsync(await ContextAsync(ct), ct);
+
+    public async Task<IReadOnlyList<SourceItem>> ListReleasesAsync(SourceQuery query, CancellationToken ct) =>
+        await Provider.ListReleasesAsync(await ContextAsync(ct), query, ct);
+
+    public async Task<IReadOnlyList<SourceItem>> ListBuildsAsync(SourceQuery query, CancellationToken ct) =>
+        await Provider.ListBuildsAsync(await ContextAsync(ct), query, ct);
+
+    public async Task<IReadOnlyList<SourceItem>> ListTagsAsync(SourceQuery query, CancellationToken ct) =>
+        await Provider.ListTagsAsync(await ContextAsync(ct), query, ct);
+}
+
+/// <summary>
+/// Moves an artifact from the project's source to one of its environments and records the attempt.
+/// Source and deployment providers never meet: the artifact passes between them as a local file.
+/// </summary>
+internal sealed class DeploymentAccess(
+    Guid runId,
+    Project project,
+    SourceAccess source,
+    ProviderRegistry registry,
+    CredentialService credentials,
+    EnvironmentLocks locks,
+    DeployerDbContext db,
+    Action<string> log) : IDeploymentAccess
+{
+    public string EnvironmentName(Guid environmentId) => Environment(environmentId).Name;
+
+    private DeploymentEnvironment Environment(Guid id) =>
+        project.Environments.FirstOrDefault(e => e.Id == id)
+        ?? throw new StepFailedException("The step refers to an environment that no longer exists in this project.");
+
+    public async Task DeployAsync(DeployRequest request, CancellationToken ct)
+    {
+        var environment = Environment(request.EnvironmentId);
+        var provider = registry.RequireDeployment(environment.TargetTypeKey);
+        var connection = environment.HostingConnection
+                         ?? throw new StepFailedException($"Environment '{environment.Name}' has no hosting connection.");
+        var item = request.Item;
+        var artifact = ArtifactTools.Select(item, request.ArtifactPattern);
+
+        var record = new DeploymentRecord
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = project.Id,
+            EnvironmentId = environment.Id,
+            RunId = runId,
+            ItemKind = item.Kind,
+            ItemId = item.Id,
+            ItemLabel = item.Label,
+            ItemJson = CoreJson.Write(item),
+            ArtifactName = artifact.Name,
+            Status = DeploymentStatus.InProgress,
+            StartedAt = DateTime.UtcNow,
+        };
+        db.Deployments.Add(record);
+        await db.SaveChangesAsync(ct);
+
+        DeploymentOutcome outcome;
+        var directory = Path.Combine(Path.GetTempPath(), "deployer", record.Id.ToString("N"));
+        var gate = locks.For(environment.Id);
+        var held = false;
+        try
+        {
+            if (!gate.Wait(0, ct))
+            {
+                log($"Waiting for another deployment to '{environment.Name}' to finish.");
+                await gate.WaitAsync(ct);
+            }
+            held = true;
+
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "artifact");
+            log($"Downloading artifact '{artifact.Name}' of '{item.Label}'.");
+            await using (var download = await source.Provider.OpenArtifactAsync(await source.ContextAsync(ct), artifact, ct))
+            await using (var file = File.Create(path))
+            {
+                await download.CopyToAsync(file, ct);
+            }
+            log($"Downloaded {new FileInfo(path).Length / 1024.0 / 1024.0:0.0} MB.");
+
+            if (request.UnwrapInnerArchive) path = ArtifactTools.UnwrapInnerArchive(path, log);
+
+            var context = new DeploymentContext(
+                new ProviderContext(CoreJson.ReadConfig(connection.ConfigJson), await credentials.ResolveAsync(connection.CredentialId, ct)),
+                CoreJson.ReadConfig(environment.ConfigJson));
+            log($"Deploying to '{environment.Name}' through '{connection.Name}'.");
+            outcome = await provider.DeployAsync(context, new DeploymentPackage(item, artifact, path), log, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            await FinishAsync(record, false, "Cancelled.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            outcome = new DeploymentOutcome(false, ex.Message);
+        }
+        finally
+        {
+            if (held) gate.Release();
+            try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); } catch (IOException) { }
+        }
+
+        await FinishAsync(record, outcome.Succeeded, outcome.Message);
+        if (!outcome.Succeeded)
+            throw new StepFailedException($"Deployment to '{environment.Name}' failed: {outcome.Message ?? "no reason given."}");
+        if (!string.IsNullOrWhiteSpace(outcome.Message)) log(outcome.Message);
+    }
+
+    private async Task FinishAsync(DeploymentRecord record, bool succeeded, string? message)
+    {
+        record.Status = succeeded ? DeploymentStatus.Succeeded : DeploymentStatus.Failed;
+        record.Message = message;
+        record.FinishedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    public Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        return db.Deployments.AnyAsync(d =>
+            d.EnvironmentId == environment.Id && d.ItemKind == item.Kind && d.ItemId == item.Id &&
+            d.Status == DeploymentStatus.Succeeded, ct);
+    }
+
+    public async Task<IReadOnlyList<SourceItem>> ListDeployedAsync(Guid environmentId, int limit, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        var records = await db.Deployments.AsNoTracking()
+            .Where(d => d.EnvironmentId == environment.Id && d.Status == DeploymentStatus.Succeeded)
+            .OrderByDescending(d => d.FinishedAt)
+            .Take(Math.Max(limit, 1) * 10)
+            .Select(d => new { d.ItemKind, d.ItemId, d.ItemJson })
+            .ToListAsync(ct);
+
+        return [.. records
+            .DistinctBy(r => (r.ItemKind, r.ItemId))
+            .Take(Math.Max(limit, 1))
+            .Select(r => System.Text.Json.JsonSerializer.Deserialize<SourceItem>(r.ItemJson, CoreJson.Options)!)];
+    }
+}

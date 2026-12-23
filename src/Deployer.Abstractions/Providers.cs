@@ -1,0 +1,116 @@
+using Deployer.Shared;
+
+namespace Deployer.Abstractions;
+
+/// <summary>A decrypted credential, handed to a provider for the duration of one call.</summary>
+public sealed record ResolvedCredential(string TypeKey, IReadOnlyDictionary<string, string?> Values)
+{
+    public string? Get(string key) => Values.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
+}
+
+/// <summary>The stored configuration of one source or hosting connection, plus its credential (null = anonymous).</summary>
+public sealed record ProviderContext(IReadOnlyDictionary<string, string?> Config, ResolvedCredential? Credential)
+{
+    public string? Get(string key) => Config.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
+
+    public string Require(string key) => Get(key) ?? throw new ProviderException($"'{key}' is not configured.");
+}
+
+public sealed record ProviderTestResult(bool Ok, string Message);
+
+/// <summary>A failure whose message is safe and useful to show to the user as-is.</summary>
+public class ProviderException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>Declares a kind of credential and the fields it needs. Providers interpret the values.</summary>
+public interface ICredentialType
+{
+    CredentialTypeDescriptor Descriptor { get; }
+}
+
+/// <summary>
+/// A place code, builds and releases come from. Implemented once per hosting service, in its own
+/// Deployer.Providers.* project. Nothing outside that project may know which service it is.
+/// </summary>
+public interface ISourceProvider
+{
+    ProviderDescriptor Descriptor { get; }
+
+    /// <summary>A short human-readable name for a configured source, for lists.</summary>
+    string Summarize(IReadOnlyDictionary<string, string?> config);
+
+    Task<IReadOnlyList<SourceItem>> ListReleasesAsync(ProviderContext context, SourceQuery query, CancellationToken ct);
+    Task<IReadOnlyList<SourceItem>> ListBuildsAsync(ProviderContext context, SourceQuery query, CancellationToken ct);
+    Task<IReadOnlyList<SourceItem>> ListTagsAsync(ProviderContext context, SourceQuery query, CancellationToken ct);
+
+    /// <summary>Opens an artifact that one of the List methods returned.</summary>
+    Task<Stream> OpenArtifactAsync(ProviderContext context, SourceArtifact artifact, CancellationToken ct);
+
+    Task<ProviderTestResult> TestAsync(ProviderContext context, CancellationToken ct);
+
+    /// <summary>The repository's branches, for fields that filter by branch.</summary>
+    Task<IReadOnlyList<FieldOption>> ListBranchesAsync(ProviderContext context, CancellationToken ct);
+
+    /// <summary>
+    /// Live choices for one of the descriptor's fields marked Lookup, given what is filled in so far
+    /// (context.Config) and the chosen credential. Label each option with the name a person knows it by.
+    /// </summary>
+    Task<IReadOnlyList<FieldOption>> LookupAsync(ProviderContext context, string fieldKey, CancellationToken ct);
+}
+
+/// <summary>What a deployment provider is asked to deploy. The file is already on local disk.</summary>
+public sealed record DeploymentPackage(SourceItem Item, SourceArtifact Artifact, string FilePath);
+
+public sealed record DeploymentOutcome(bool Succeeded, string? Message = null);
+
+/// <summary>
+/// A hosting service that can be connected to: an account, subscription or cluster, and how to sign in to
+/// it. A connection is configured once and shared by every environment that deploys through it.
+/// Implemented in a Deployer.Providers.* project.
+/// </summary>
+public interface IHostingProvider
+{
+    /// <summary>The settings and credential types of one connection.</summary>
+    ProviderDescriptor Descriptor { get; }
+
+    /// <summary>A short human-readable description of a configured connection, for lists.</summary>
+    string Summarize(IReadOnlyDictionary<string, string?> config);
+
+    /// <summary>Checks that the connection's settings and credential work.</summary>
+    Task<ProviderTestResult> TestAsync(ProviderContext connection, CancellationToken ct);
+
+    /// <summary>Live choices for one of the connection fields marked Lookup (e.g. the accounts the credential can see).</summary>
+    Task<IReadOnlyList<FieldOption>> LookupAsync(ProviderContext connection, string fieldKey, CancellationToken ct);
+}
+
+/// <summary>Where a deployment goes: the hosting connection, plus the environment's own target settings.</summary>
+public sealed record DeploymentContext(ProviderContext Connection, IReadOnlyDictionary<string, string?> Target)
+{
+    public string? Get(string key) => Target.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
+
+    public string Require(string key) => Get(key) ?? throw new ProviderException($"'{key}' is not configured.");
+}
+
+/// <summary>
+/// One kind of deployment target within a hosting provider (a hosting provider usually has several, one
+/// per service it offers). It declares only the settings that differ per environment; account details and
+/// sign-in come from the hosting connection. Implemented in the hosting provider's project.
+/// </summary>
+public interface IDeploymentProvider
+{
+    TargetTypeDescriptor Descriptor { get; }
+
+    /// <summary>A short human-readable name for an environment's target, for lists.</summary>
+    string Summarize(IReadOnlyDictionary<string, string?> target);
+
+    /// <param name="log">Call with progress lines; they appear in the run log. Call it from the awaiting flow only.</param>
+    Task<DeploymentOutcome> DeployAsync(DeploymentContext context, DeploymentPackage package, Action<string> log, CancellationToken ct);
+
+    /// <summary>Checks that the target exists and can be reached through the connection. Must not deploy.</summary>
+    Task<ProviderTestResult> TestAsync(DeploymentContext context, CancellationToken ct);
+
+    /// <summary>
+    /// Live choices for one of the target fields marked Lookup, listed through the hosting connection and
+    /// narrowed by the target fields filled in so far (context.Target).
+    /// </summary>
+    Task<IReadOnlyList<FieldOption>> LookupAsync(DeploymentContext context, string fieldKey, CancellationToken ct);
+}

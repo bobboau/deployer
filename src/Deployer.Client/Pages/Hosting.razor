@@ -1,0 +1,117 @@
+@page "/hosting"
+@inject Api Api
+@inject IJSRuntime Js
+
+<PageTitle>Hosting · Deployer</PageTitle>
+
+<div class="page-head">
+    <h1>Hosting connections</h1>
+    @if (_editing is null && _catalog is not null)
+    {
+        <button class="primary" @onclick="() => _editing = new HostingConnectionDto()">New connection</button>
+    }
+</div>
+
+<p class="hint">
+    A hosting connection is how Deployer reaches a hosting service: the account it works in and the
+    credential it signs in with. Set one up once; each project's environments then only say where in that
+    service the project lives.
+</p>
+
+<Errors Messages="_errors" />
+
+@if (_editing is not null && _catalog is not null)
+{
+    <h2>@(_editing.Id == Guid.Empty ? "New connection" : $"Edit {_editing.Name}")</h2>
+    <HostingConnectionEditor Connection="_editing" Catalog="_catalog" Credentials="_credentials" Saved="Saved" Cancelled="() => _editing = null" />
+}
+
+@if (_connections is null)
+{
+    @if (_errors is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+}
+else if (_connections.Count == 0)
+{
+    @if (_editing is null)
+    {
+        <div class="empty"><p>No hosting connections yet. Environments need one to deploy through.</p></div>
+    }
+}
+else
+{
+    <table class="table">
+        <thead>
+            <tr><th>Name</th><th>Hosting service</th><th>Credential</th><th>Used by</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var connection in _connections)
+            {
+                <tr>
+                    <td><strong>@connection.Name</strong></td>
+                    <td>
+                        @(_catalog?.HostingProviders.FirstOrDefault(p => p.Key == connection.ProviderKey)?.DisplayName ?? connection.ProviderKey)
+                        <div class="muted">@connection.Summary</div>
+                    </td>
+                    <td>@(_credentials.FirstOrDefault(c => c.Id == connection.CredentialId)?.Name ?? "None")</td>
+                    <td>@connection.EnvironmentCount environment@(connection.EnvironmentCount == 1 ? "" : "s")</td>
+                    <td class="right">
+                        <button @onclick="() => Edit(connection)">Edit</button>
+                        <button class="danger" @onclick="() => Delete(connection)">Delete</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private CatalogDto? _catalog;
+    private List<HostingConnectionDto>? _connections;
+    private List<CredentialDto> _credentials = [];
+    private HostingConnectionDto? _editing;
+    private IReadOnlyList<string>? _errors;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _catalog = await Api.CatalogAsync();
+            _credentials = await Api.CredentialsAsync();
+            _connections = await Api.HostingConnectionsAsync();
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+    }
+
+    private void Edit(HostingConnectionDto connection) => _editing = new HostingConnectionDto
+    {
+        Id = connection.Id, Name = connection.Name, ProviderKey = connection.ProviderKey,
+        Config = new(connection.Config), CredentialId = connection.CredentialId,
+    };
+
+    private async Task Saved(HostingConnectionDto _)
+    {
+        _editing = null;
+        _connections = await Api.HostingConnectionsAsync();
+    }
+
+    private async Task Delete(HostingConnectionDto connection)
+    {
+        if (!await Js.InvokeAsync<bool>("confirm", $"Delete the hosting connection '{connection.Name}'?")) return;
+        _errors = null;
+        try
+        {
+            await Api.DeleteHostingConnectionAsync(connection.Id);
+            _connections = await Api.HostingConnectionsAsync();
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+    }
+}

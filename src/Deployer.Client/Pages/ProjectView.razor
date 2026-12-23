@@ -1,0 +1,114 @@
+@page "/projects/{Id:guid}"
+@inject Api Api
+
+<PageTitle>@(_project?.Name ?? "Project") · Deployer</PageTitle>
+
+@if (_project is null)
+{
+    <Errors Messages="_errors" />
+    @if (_errors is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    return;
+}
+
+<div class="page-head">
+    <div>
+        <h1>@_project.Name</h1>
+        @if (!string.IsNullOrEmpty(_project.Description))
+        {
+            <p class="muted">@_project.Description</p>
+        }
+    </div>
+    <a class="button" href="projects/@Id/edit">Configure</a>
+</div>
+
+<Errors Messages="_errors" />
+
+@if (_status.Count > 0)
+{
+    <div class="env-row">
+        @foreach (var environment in _status)
+        {
+            <div class="env-card">
+                <div class="env-name">@environment.Name</div>
+                <div class="muted">@environment.HostingConnectionName · @environment.TargetTypeName · @environment.Target</div>
+                @if (environment.CurrentLabel is null)
+                {
+                    <div class="env-current muted">Nothing deployed yet</div>
+                }
+                else
+                {
+                    <div class="env-current" title="@environment.CurrentLabel">@environment.CurrentLabel</div>
+                    <div class="muted">Deployed @Format.When(environment.DeployedAt)</div>
+                }
+                @if (environment.LastAttemptStatus is "Failed" or "InProgress")
+                {
+                    <div class="@Format.StatusClass(environment.LastAttemptStatus)">
+                        Last attempt: @(environment.LastAttemptStatus == "Failed" ? "failed" : "in progress")
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@if (_project.Operations.Count == 0)
+{
+    <div class="empty">
+        <p>This project has no operations yet. Operations are what you run from this page.</p>
+        <a class="button primary" href="projects/@Id/edit">Configure project</a>
+    </div>
+}
+else
+{
+    <div class="tabs" role="tablist">
+        @foreach (var operation in _project.Operations)
+        {
+            <button role="tab" aria-selected="@(operation == _selected ? "true" : "false")"
+                    class="@(operation == _selected ? "tab selected" : "tab")" @onclick="() => _selected = operation">
+                @operation.Name
+            </button>
+        }
+    </div>
+    @if (_selected is not null)
+    {
+        <OperationRunner @key="_selected.Id" Operation="_selected" RunFinished="LoadStatus" />
+    }
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private ProjectDto? _project;
+    private OperationDto? _selected;
+    private List<EnvironmentStatusDto> _status = [];
+    private IReadOnlyList<string>? _errors;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            _project = await Api.ProjectAsync(Id);
+            _selected = _project.Operations.FirstOrDefault();
+            await LoadStatus();
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+    }
+
+    private async Task LoadStatus()
+    {
+        try
+        {
+            _status = await Api.EnvironmentStatusAsync(Id);
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+    }
+}

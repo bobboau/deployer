@@ -1,0 +1,231 @@
+@implements IDisposable
+@inject Api Api
+
+@* Runs one operation and shows the run. It renders whatever the run reports: steps, their status, and
+   the input a paused step asks for. It has no knowledge of what any step type does. *@
+
+<div class="runner">
+    <div class="runner-head">
+        <div>
+            @if (!string.IsNullOrEmpty(Operation.Description))
+            {
+                <p>@Operation.Description</p>
+            }
+        </div>
+        <button class="primary" disabled="@(_busy || (_run is not null && !Format.IsFinished(_run.Status)))" @onclick="Start">
+            @(_run is null ? "Start" : "Start again")
+        </button>
+    </div>
+
+    <Errors Messages="_errors" />
+
+    @if (_run is not null)
+    {
+        <div class="run">
+            <div class="run-head">
+                <span class="@Format.StatusClass(_run.Status.ToString())">@Format.Status(_run.Status)</span>
+                <span class="muted">
+                    Started @Format.When(_run.StartedAt)
+                    @if (_run.FinishedAt is not null)
+                    {
+                        <span> · took @Format.Duration(_run.StartedAt, _run.FinishedAt)</span>
+                    }
+                </span>
+                @if (!Format.IsFinished(_run.Status))
+                {
+                    <button class="danger push-right" disabled="@_busy" @onclick="Cancel">Cancel run</button>
+                }
+            </div>
+
+            <ol class="steps">
+                @foreach (var step in _run.Steps)
+                {
+                    <li class="step step-@step.Status.ToString().ToLowerInvariant()">
+                        <span class="step-mark" aria-hidden="true">@Mark(step.Status)</span>
+                        <span class="step-name">@step.TypeName</span>
+                        <code>@step.Name</code>
+                        @if (!string.IsNullOrEmpty(step.Summary))
+                        {
+                            <span class="step-summary">@step.Summary</span>
+                        }
+                        else if (step.Status == StepStatus.Running)
+                        {
+                            <span class="step-summary muted">working…</span>
+                        }
+                    </li>
+                }
+            </ol>
+
+            @if (_run.PendingInput is { } input)
+            {
+                <div class="prompt">
+                    <label for="run-input-@_run.Id">@input.Label</label>
+                    @if (!string.IsNullOrEmpty(input.Message))
+                    {
+                        <p class="prompt-message">@input.Message</p>
+                    }
+                    @if (input.Kind == InputKind.Select)
+                    {
+                        <Combo Id="@($"run-input-{_run.Id}")" Value="@_answer" Placeholder="Choose, or type to filter…" AllowFreeText="false"
+                               Options="@([.. input.Options.Select(o => new FieldOption(o.Value, o.Label, o.Description))])"
+                               Changed="option => _answer = option.Value" />
+                    }
+                    else if (input.Kind == InputKind.Text)
+                    {
+                        <input id="run-input-@_run.Id" type="text" @bind="_answer" />
+                    }
+                    <div class="actions">
+                        <button class="primary" disabled="@(_busy || (input.Kind != InputKind.Confirm && string.IsNullOrEmpty(_answer)))"
+                                @onclick="() => Submit(input)">
+                            Continue
+                        </button>
+                    </div>
+                </div>
+            }
+
+            @if (!string.IsNullOrEmpty(_run.Error))
+            {
+                <div class="errors" role="alert">@_run.Error</div>
+            }
+
+            @if (_run.Logs.Count > 0)
+            {
+                <details class="log" open="@(_run.Status != RunStatus.Succeeded)">
+                    <summary>Log (@_run.Logs.Count)</summary>
+                    <pre>@foreach (var line in _run.Logs)
+{<span class="@(line.IsError ? "log-error" : "")">@line.Timestamp.ToLocalTime().ToString("HH:mm:ss")  [@(line.StepIndex < _run.Steps.Count ? _run.Steps[line.StepIndex].Name : "run")]  @line.Message
+</span>}</pre>
+                </details>
+            }
+        </div>
+    }
+
+    @if (_history.Count > 0)
+    {
+        <h3>Recent runs</h3>
+        <table class="table clickable compact">
+            <thead>
+                <tr><th>Started</th><th>Status</th><th>Took</th><th>Result</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var item in _history)
+                {
+                    <tr class="@(item.Id == _run?.Id ? "current" : "")" @onclick="() => Show(item.Id)">
+                        <td>@Format.When(item.StartedAt)</td>
+                        <td><span class="@Format.StatusClass(item.Status.ToString())">@Format.Status(item.Status)</span></td>
+                        <td>@Format.Duration(item.StartedAt, item.FinishedAt)</td>
+                        <td class="muted">@item.Error</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public OperationDto Operation { get; set; } = default!;
+    /// <summary>Raised when a run ends, so the page can refresh what depends on it.</summary>
+    [Parameter] public EventCallback RunFinished { get; set; }
+
+    private RunDto? _run;
+    private List<RunSummaryDto> _history = [];
+    private IReadOnlyList<string>? _errors;
+    private string _answer = "";
+    private bool _busy;
+    private CancellationTokenSource? _polling;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Guard(async () =>
+        {
+            _history = await Api.RunsAsync(Operation.Id);
+            // Pick up a run that is still going or waiting, so reloading the page loses nothing.
+            if (_history.FirstOrDefault() is { } latest && !Format.IsFinished(latest.Status)) await Show(latest.Id);
+        });
+    }
+
+    private Task Start() => Guard(async () => await Track(await Api.StartRunAsync(Operation.Id)));
+
+    private Task Show(Guid runId) => Guard(async () => await Track(await Api.RunAsync(runId)));
+
+    private Task Cancel() => Guard(async () => await Track(await Api.CancelRunAsync(_run!.Id)));
+
+    private Task Submit(PendingInput input) => Guard(async () =>
+    {
+        var value = input.Kind == InputKind.Confirm ? "yes" : _answer;
+        _answer = "";
+        await Track(await Api.SubmitInputAsync(_run!.Id, value));
+    });
+
+    /// <summary>Shows a run and, while it is executing, keeps it up to date.</summary>
+    private async Task Track(RunDto run)
+    {
+        _polling?.Cancel();
+        _run = run;
+        _history = await Api.RunsAsync(Operation.Id);
+        if (!Format.IsActive(run.Status)) return;
+
+        var polling = _polling = new CancellationTokenSource();
+        _ = Poll(run.Id, polling.Token);
+    }
+
+    private async Task Poll(Guid runId, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(1000, ct);
+                var run = await Api.RunAsync(runId);
+                if (ct.IsCancellationRequested) return;
+                _run = run;
+                if (!Format.IsActive(run.Status))
+                {
+                    _history = await Api.RunsAsync(Operation.Id);
+                    if (Format.IsFinished(run.Status)) await RunFinished.InvokeAsync();
+                    StateHasChanged();
+                    return;
+                }
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+            StateHasChanged();
+        }
+    }
+
+    private async Task Guard(Func<Task> action)
+    {
+        _busy = true;
+        _errors = null;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Mark(StepStatus status) => status switch
+    {
+        StepStatus.Succeeded => "✓",
+        StepStatus.Failed => "✕",
+        StepStatus.Cancelled => "–",
+        StepStatus.Running => "…",
+        StepStatus.WaitingForInput => "?",
+        _ => "",
+    };
+
+    public void Dispose() => _polling?.Cancel();
+}

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="$(EfVersion)" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deployer.Client\Deployer.Client.csproj" />
+    <ProjectReference Include="..\Deployer.Core\Deployer.Core.csproj" />
+    <ProjectReference Include="..\Deployer.Data.Sqlite\Deployer.Data.Sqlite.csproj" />
+    <ProjectReference Include="..\Deployer.Data.MySql\Deployer.Data.MySql.csproj" />
+    <!-- Provider modules. These are referenced ONLY so ProviderModules.cs can register them.
+         No other file in this project may use their types. See docs/ARCHITECTURE.md. -->
+    <ProjectReference Include="..\Deployer.Providers.GitHub\Deployer.Providers.GitHub.csproj" />
+    <ProjectReference Include="..\Deployer.Providers.Azure\Deployer.Providers.Azure.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,78 @@
+@page "/"
+@inject Api Api
+@inject NavigationManager Navigation
+
+<PageTitle>Projects · Deployer</PageTitle>
+
+<div class="page-head">
+    <h1>Projects</h1>
+    <a class="button primary" href="projects/new">New project</a>
+</div>
+
+<Errors Messages="_errors" />
+
+@if (_projects is null)
+{
+    @if (_errors is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+}
+else if (_projects.Count == 0)
+{
+    <div class="empty">
+        <p>No projects yet. A project connects a source repository to the environments you deploy it to.</p>
+        <a class="button primary" href="projects/new">New project</a>
+    </div>
+}
+else
+{
+    <table class="table clickable">
+        <thead>
+            <tr>
+                <th>Project</th>
+                <th>Source</th>
+                <th>Environments</th>
+                <th>Operations</th>
+                <th>Updated</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var project in _projects)
+            {
+                <tr @onclick="@(() => Navigation.NavigateTo($"projects/{project.Id}"))">
+                    <td>
+                        <a href="projects/@project.Id" @onclick:stopPropagation="true"><strong>@project.Name</strong></a>
+                        @if (!string.IsNullOrEmpty(project.Description))
+                        {
+                            <div class="muted">@project.Description</div>
+                        }
+                    </td>
+                    <td>@project.SourceProviderName <span class="muted">@project.SourceSummary</span></td>
+                    <td>@(project.Environments.Count == 0 ? "None" : string.Join(", ", project.Environments))</td>
+                    <td>@project.OperationCount</td>
+                    <td class="muted">@Format.When(project.UpdatedAt)</td>
+                    <td class="right"><a href="projects/@project.Id/edit" @onclick:stopPropagation="true">Configure</a></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<ProjectSummaryDto>? _projects;
+    private IReadOnlyList<string>? _errors;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _projects = await Api.ProjectsAsync();
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+    }
+}

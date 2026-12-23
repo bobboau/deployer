@@ -1,0 +1,151 @@
+@page "/tokens"
+@inject Api Api
+@inject IJSRuntime Js
+
+<PageTitle>Access tokens · Deployer</PageTitle>
+
+<div class="page-head">
+    <h1>Access tokens</h1>
+</div>
+
+<p class="hint">
+    An access token lets a program, a script or another browser use Deployer's API with the scopes you give
+    it. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A token is shown once, when it is created.
+</p>
+
+@if (_me is not null)
+{
+    <p class="muted">
+        You are <strong>@_me.Name</strong>@(_me.IsLocal ? " (trusted because you are on the server's own machine)" : ""),
+        with: @string.Join(", ", _me.Scopes).
+    </p>
+}
+
+<Errors Messages="_errors" />
+
+@if (_created is not null)
+{
+    <div class="prompt">
+        <label for="new-token">Token "@_created.Token.Name" — copy it now, it will not be shown again</label>
+        <input id="new-token" type="text" class="mono" readonly value="@_created.Secret" onfocus="this.select()" />
+        <div class="actions"><button @onclick="() => _created = null">I have copied it</button></div>
+    </div>
+}
+
+@if (_me is not null)
+{
+    <section class="card">
+        <h2>New token</h2>
+        <div class="field">
+            <label for="token-name">Name *</label>
+            <input id="token-name" type="text" @bind="_request.Name" placeholder="Who or what will use it" />
+        </div>
+        <div class="field">
+            <label for="token-days">Expires after (days)</label>
+            <input id="token-days" type="number" class="narrow" @bind="_request.ExpiresInDays" placeholder="never" />
+        </div>
+        <fieldset>
+            <legend>Scopes *</legend>
+            @foreach (var scope in _me.KnownScopes)
+            {
+                var id = $"scope-{scope.Key}";
+                <div class="field field-check">
+                    <input id="@id" type="checkbox" checked="@_request.Scopes.Contains(scope.Key)" @onchange="e => Toggle(scope.Key, e)" />
+                    <label for="@id"><code>@scope.Key</code></label>
+                    <small>@scope.Description</small>
+                </div>
+            }
+        </fieldset>
+        <div class="actions">
+            <button class="primary" disabled="@_busy" @onclick="Create">Create token</button>
+        </div>
+    </section>
+}
+
+@if (_tokens is { Count: > 0 })
+{
+    <table class="table">
+        <thead>
+            <tr><th>Name</th><th>Token</th><th>Scopes</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var token in _tokens)
+            {
+                <tr>
+                    <td><strong>@token.Name</strong></td>
+                    <td><code>@token.Prefix…</code></td>
+                    <td>@string.Join(", ", token.Scopes)</td>
+                    <td class="muted">@Format.When(token.CreatedAt)</td>
+                    <td class="muted">@(token.LastUsedAt is null ? "never" : Format.When(token.LastUsedAt))</td>
+                    <td class="muted">@(token.ExpiresAt is null ? "never" : Format.When(token.ExpiresAt))</td>
+                    <td class="right">
+                        @if (token.RevokedAt is not null)
+                        {
+                            <span class="status status-failed">Revoked</span>
+                        }
+                        else
+                        {
+                            <button class="danger" @onclick="() => Revoke(token)">Revoke</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private WhoAmIDto? _me;
+    private List<ApiTokenDto>? _tokens;
+    private CreateTokenRequest _request = new();
+    private CreatedTokenDto? _created;
+    private IReadOnlyList<string>? _errors;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => Guard(async () =>
+    {
+        _me = await Api.MeAsync();
+        _tokens = await Api.TokensAsync();
+    });
+
+    private void Toggle(string scope, ChangeEventArgs e)
+    {
+        if (e.Value is true) _request.Scopes.Add(scope);
+        else _request.Scopes.Remove(scope);
+    }
+
+    private Task Create() => Guard(async () =>
+    {
+        _created = await Api.CreateTokenAsync(_request);
+        _request = new();
+        _tokens = await Api.TokensAsync();
+    });
+
+    private async Task Revoke(ApiTokenDto token)
+    {
+        if (!await Js.InvokeAsync<bool>("confirm", $"Revoke the token '{token.Name}'? Whatever uses it will stop working.")) return;
+        await Guard(async () =>
+        {
+            await Api.RevokeTokenAsync(token.Id);
+            _tokens = await Api.TokensAsync();
+        });
+    }
+
+    private async Task Guard(Func<Task> action)
+    {
+        _busy = true;
+        _errors = null;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

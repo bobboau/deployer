@@ -1,0 +1,63 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject TokenStore Tokens
+@inject NavigationManager Navigation
+
+<header class="topbar">
+    <a class="brand" href="">Deployer</a>
+    <nav>
+        <NavLink href="" Match="NavLinkMatch.All">Projects</NavLink>
+        <NavLink href="hosting">Hosting</NavLink>
+        <NavLink href="credentials">Credentials</NavLink>
+        <NavLink href="tokens">Access tokens</NavLink>
+    </nav>
+    @if (Tokens.HasToken)
+    {
+        <button class="push-right" @onclick="SignOut">Forget my token</button>
+    }
+</header>
+
+<main>
+    @if (Tokens.Required)
+    {
+        <section class="card signin">
+            <h1>Access token needed</h1>
+            <p class="hint">
+                This server only answers requests that carry an access token. Paste one to continue; it is kept
+                in this browser. An administrator can create one on the server with
+                <code>Deployer.Server token create --name you</code>.
+            </p>
+            <div class="field">
+                <label for="signin-token">Access token</label>
+                <input id="signin-token" type="password" autocomplete="off" @bind="_token" placeholder="dpl_…" />
+            </div>
+            <button class="primary" disabled="@string.IsNullOrWhiteSpace(_token)" @onclick="SignIn">Continue</button>
+        </section>
+    }
+    else
+    {
+        @Body
+    }
+</main>
+
+@code {
+    private string _token = "";
+
+    protected override void OnInitialized() => Tokens.Changed += Refresh;
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+
+    private async Task SignIn()
+    {
+        await Tokens.SetAsync(_token);
+        Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+    }
+
+    private async Task SignOut()
+    {
+        await Tokens.SetAsync(null);
+        Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+    }
+
+    public void Dispose() => Tokens.Changed -= Refresh;
+}

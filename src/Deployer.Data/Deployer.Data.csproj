@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deployer.Shared\Deployer.Shared.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="$(EfVersion)" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="$(EfVersion)" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,22 @@
+@if (Messages is { Count: > 0 })
+{
+    <div class="errors" role="alert">
+        @if (Messages.Count == 1)
+        {
+            @Messages[0]
+        }
+        else
+        {
+            <ul>
+                @foreach (var message in Messages)
+                {
+                    <li>@message</li>
+                }
+            </ul>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<string>? Messages { get; set; }
+}
