@@ -1,12 +1,13 @@
 @page "/hosting"
 @inject Api Api
+@inject Session Session
 @inject IJSRuntime Js
 
 <PageTitle>Hosting · Deployer</PageTitle>
 
 <div class="page-head">
     <h1>Hosting connections</h1>
-    @if (_editing is null && _catalog is not null)
+    @if (_editing is null && _catalog is not null && Session.Can(ApiScopes.HostingWrite))
     {
         <button class="primary" @onclick="() => _editing = new HostingConnectionDto()">New connection</button>
     }
@@ -58,8 +59,11 @@ else
                     <td>@(_credentials.FirstOrDefault(c => c.Id == connection.CredentialId)?.Name ?? "None")</td>
                     <td>@connection.EnvironmentCount environment@(connection.EnvironmentCount == 1 ? "" : "s")</td>
                     <td class="right">
+                        @if (Session.Can(ApiScopes.HostingWrite))
+                        {
                         <button @onclick="() => Edit(connection)">Edit</button>
                         <button class="danger" @onclick="() => Delete(connection)">Delete</button>
+                        }
                     </td>
                 </tr>
             }
@@ -79,7 +83,7 @@ else
         try
         {
             _catalog = await Api.CatalogAsync();
-            _credentials = await Api.CredentialsAsync();
+            if (Session.Can(ApiScopes.CredentialsRead)) _credentials = await Api.CredentialsAsync();
             _connections = await Api.HostingConnectionsAsync();
         }
         catch (ApiException ex)

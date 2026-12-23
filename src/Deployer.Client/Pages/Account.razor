@@ -1,0 +1,73 @@
+@page "/account"
+@inject Api Api
+@inject Session Session
+
+<PageTitle>Your account · Deployer</PageTitle>
+
+<div class="page-head">
+    <h1>Your account</h1>
+</div>
+
+@if (Session.Me is { } me)
+{
+    <p>
+        Signed in as <strong>@me.Name</strong>@(me.DisplayName.Length > 0 ? $" ({me.DisplayName})" : "").
+        @if (me.Roles.Count > 0)
+        {
+            <span>Roles: @string.Join(", ", me.Roles).</span>
+        }
+        else
+        {
+            <span>You have no roles, so there is nothing you can do here yet. Ask an administrator.</span>
+        }
+    </p>
+
+    <Errors Messages="_errors" />
+    @if (_done)
+    {
+        <p class="test-ok">Password changed. Anywhere else you were signed in has been signed out.</p>
+    }
+
+    @if (me.UserId is not null && me.IsSession)
+    {
+        <form class="card" @onsubmit="Change" @onsubmit:preventDefault="true">
+            <h2>Change password</h2>
+            <div class="field">
+                <label for="password-current">Current password</label>
+                <input id="password-current" type="password" autocomplete="current-password" @bind="_request.CurrentPassword" />
+            </div>
+            <div class="field">
+                <label for="password-new">New password</label>
+                <input id="password-new" type="password" autocomplete="new-password" @bind="_request.NewPassword" />
+            </div>
+            <div class="actions"><button type="submit" class="primary" disabled="@_busy">Change password</button></div>
+        </form>
+    }
+}
+
+@code {
+    private ChangePasswordRequest _request = new();
+    private IReadOnlyList<string>? _errors;
+    private bool _busy, _done;
+
+    private async Task Change()
+    {
+        _busy = true;
+        _errors = null;
+        _done = false;
+        try
+        {
+            await Api.ChangePasswordAsync(_request);
+            _request = new();
+            _done = true;
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

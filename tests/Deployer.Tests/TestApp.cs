@@ -52,6 +52,13 @@ public sealed class TestApp : IAsyncDisposable
         Values = new() { ["account"] = "me", ["password"] = "s3cret" },
     }, default));
 
+    /// <summary>A user with the given roles; an administrator when none are given.</summary>
+    public Task<UserDto> AddUser(string name, string password = "pw", Guid[]? roles = null) =>
+        Use<UserService, UserDto>(u => u.SaveAsync(null, new UserDto { UserName = name, Password = password, RoleIds = [.. roles ?? [Role.AdministratorId]] }, default));
+
+    public Task<RoleDto> AddRole(string name, params string[] scopes) =>
+        Use<RoleService, RoleDto>(r => r.SaveAsync(null, new RoleDto { Name = name, Scopes = [.. scopes] }, default));
+
     /// <summary>A hosting connection with its own credential: the one place account details live.</summary>
     public async Task<HostingConnectionDto> AddHostingConnection(string account = "acme")
     {

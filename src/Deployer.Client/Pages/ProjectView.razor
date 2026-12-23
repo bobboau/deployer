@@ -1,5 +1,6 @@
 @page "/projects/{Id:guid}"
 @inject Api Api
+@inject Session Session
 
 <PageTitle>@(_project?.Name ?? "Project") · Deployer</PageTitle>
 
@@ -21,7 +22,10 @@
             <p class="muted">@_project.Description</p>
         }
     </div>
-    <a class="button" href="projects/@Id/edit">Configure</a>
+    @if (Session.Can(ApiScopes.ProjectsWrite))
+    {
+        <a class="button" href="projects/@Id/edit">Configure</a>
+    }
 </div>
 
 <Errors Messages="_errors" />
@@ -58,7 +62,10 @@
 {
     <div class="empty">
         <p>This project has no operations yet. Operations are what you run from this page.</p>
-        <a class="button primary" href="projects/@Id/edit">Configure project</a>
+        @if (Session.Can(ApiScopes.ProjectsWrite))
+        {
+            <a class="button primary" href="projects/@Id/edit">Configure project</a>
+        }
     </div>
 }
 else

@@ -24,16 +24,24 @@ then `HTTP <code>` on stderr, and exits non-zero. Pipe through `python3 -m json.
 
 ## Access
 
-- The API authenticates with access tokens: `Authorization: Bearer dpl_…`. Each token has scopes; each
-  endpoint needs one scope. `GET /api/me` shows what the current caller holds and lists every scope.
-- The local development server trusts requests from localhost (`Access:TrustLocalhost`), so no token is
-  needed there and you have every scope.
-- For a server that does not trust localhost (anything deployed), you need a token. `$D token` creates one
-  in the *local* database with all scopes and saves it to `.claude/deployer.env`; `$D token
-  projects:read,runs:read` creates a narrower one. For a remote server the user must give you a token:
-  put `DEPLOYER_URL=` and `DEPLOYER_TOKEN=` in `.claude/deployer.env`. Never print, commit or paste a token.
-- 401 means no valid token; 403 means the token lacks the scope. Say which scope is missing; do not try to
-  work around it.
+- People sign in as users; a user can do what their roles allow (the built-in Administrator role:
+  everything). The API authenticates every call with `Authorization: Bearer dpl_…`, which is either a
+  user's session or an access token made for a program. Either acts as its user, with that user's
+  permissions ("scopes") at most. `GET /api/me` shows who you are, your roles and scopes, and lists every scope.
+- Every server needs a token, the local development one included: nothing works without a user.
+  `$D token` creates one in the *local* database, acting as the skill's own administrator account
+  `claude-skill` (created on first use), and saves it to `.claude/deployer.env`; `$D token
+  projects:read,runs:read` creates a narrower one. **Do not run `$D token` on a database that has no users
+  yet**: the UI offers "create the first user" only while there are none, so let the person do that first
+  (`GET /api/setup` says whether it is still pending). For a remote server the user must give you a token
+  made on its Access tokens page: put
+  `DEPLOYER_URL=` and `DEPLOYER_TOKEN=` in `.claude/deployer.env`. Never print, commit or paste a token,
+  and never ask for, store or send anyone's password: do not call `POST /api/session` yourself.
+- A deployed server may live under a folder: include it in the address, with no trailing slash
+  (`DEPLOYER_URL=http://server/deployer`). Installing and updating a server is `deploy/README.md`, not
+  this skill.
+- 401 means no valid token; 403 means the token, or the user it acts as, lacks the scope. Say which scope
+  is missing; do not try to work around it (for example by giving yourself a role).
 
 | Scope | Allows |
 | --- | --- |
@@ -43,7 +51,8 @@ then `HTTP <code>` on stderr, and exits non-zero. Pipe through `python3 -m json.
 | `credentials:read` / `credentials:write` | list / create, change, delete credentials (secrets are never readable) |
 | `runs:read` | runs and their logs |
 | `runs:write` | start runs, answer prompts, cancel — **this is what deploys** |
-| `tokens:manage` | create and revoke tokens |
+| `tokens:manage` | create and revoke your own access tokens |
+| `users:manage` | users and roles; see and revoke anyone's tokens |
 | `*` | everything |
 
 ## Before you act
@@ -53,6 +62,7 @@ for that outcome, and say what you are about to do first:
 
 - starting a run of an operation that contains a deploy step, or answering a confirmation prompt in one;
 - deleting a project or credential, revoking a token;
+- creating, changing, disabling or deleting a user or a role, or changing anyone's password;
 - anything at all against a server that is not localhost.
 
 Look at an operation's steps (`GET /api/projects/{id}`) before starting it, so you know whether it deploys
@@ -64,7 +74,7 @@ and to which environment.
 
 | Call | Scope | Purpose |
 | --- | --- | --- |
-| `GET /api/me` | any | caller name, scopes, all known scopes |
+| `GET /api/me` | any | caller name, roles, scopes, all known scopes |
 | `GET /api/catalog` | any | installed source providers, hosting providers, target types (each tied to a hosting provider), credential types and step types, each with the fields it needs. **Read this before writing a project**: keys and field names come from here, not from memory |
 | `GET /api/projects` | projects:read | list |
 | `GET /api/projects/{id}` | projects:read | whole project: source, environments, operations and their steps |
@@ -86,7 +96,11 @@ and to which environment.
 | `POST /api/operations/{id}/runs` | runs:write | start a run |
 | `POST /api/runs/{id}/input` | runs:write | answer the pending prompt: `{"value": "…"}` |
 | `POST /api/runs/{id}/cancel` | runs:write | cancel |
-| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | tokens:manage | `{name, scopes[], expiresInDays?}`; the secret is returned once |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | tokens:manage | your own tokens: `{name, scopes[], expiresInDays?, userId?}`; the secret is returned once. `?all=true` on the list, another `userId`, and revoking someone else's need users:manage |
+| `GET /api/users`, `POST /api/users`, `PUT /api/users/{id}`, `DELETE …` | users:manage | `{userName, displayName, password, isDisabled, roleIds[]}`; the password is write-only, and empty on update keeps it. Any password is accepted |
+| `GET /api/roles`, `POST /api/roles`, `PUT /api/roles/{id}`, `DELETE …` | users:manage | `{name, description, scopes[]}`; the built-in Administrator role cannot be changed; a role in use cannot be deleted |
+| `PUT /api/me/password` | any (session only) | `{currentPassword, newPassword}` |
+| `GET /api/setup`, `POST /api/setup`, `POST /api/session`, `DELETE /api/session` | none / any | first-user setup and signing in and out: for people, not for this skill |
 
 ## Running an operation
 

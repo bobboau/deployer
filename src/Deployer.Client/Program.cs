@@ -7,9 +7,9 @@ builder.RootComponents.Add<App>("#app");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 
 builder.Services.AddScoped(_ => new HttpClient { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
-builder.Services.AddScoped<TokenStore>();
+builder.Services.AddScoped<Session>();
 builder.Services.AddScoped<Api>();
 
 var host = builder.Build();
-await host.Services.GetRequiredService<TokenStore>().LoadAsync();
+await host.Services.GetRequiredService<Session>().LoadAsync();
 await host.RunAsync();

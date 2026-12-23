@@ -13,7 +13,7 @@ public sealed class ApiException(IReadOnlyList<string> errors) : Exception(strin
 /// The server's API. The UI knows no provider, credential type or step type by name: it asks for the
 /// catalog and renders what comes back. Keep it that way; see docs/ARCHITECTURE.md.
 /// </summary>
-public sealed class Api(HttpClient http, TokenStore tokens)
+public sealed class Api(HttpClient http, Session session)
 {
     private CatalogDto? _catalog;
 
@@ -51,9 +51,26 @@ public sealed class Api(HttpClient http, TokenStore tokens)
     public Task<RunDto> CancelRunAsync(Guid id) => Send<RunDto>(HttpMethod.Post, $"api/runs/{id}/cancel");
 
     public Task<WhoAmIDto> MeAsync() => Get<WhoAmIDto>("api/me");
-    public Task<List<ApiTokenDto>> TokensAsync() => Get<List<ApiTokenDto>>("api/tokens");
+    public Task<SetupStateDto> SetupStateAsync() => Get<SetupStateDto>("api/setup");
+    public Task<SessionDto> SetupAsync(SignInRequest request) => Send<SessionDto>(HttpMethod.Post, "api/setup", request);
+    public Task<SessionDto> SignInAsync(SignInRequest request) => Send<SessionDto>(HttpMethod.Post, "api/session", request);
+    public Task SignOutAsync() => Send(HttpMethod.Delete, "api/session");
+    public Task ChangePasswordAsync(ChangePasswordRequest request) => Send(HttpMethod.Put, "api/me/password", request);
+
+    public Task<List<ApiTokenDto>> TokensAsync(bool everyones = false) => Get<List<ApiTokenDto>>(everyones ? "api/tokens?all=true" : "api/tokens");
     public Task<CreatedTokenDto> CreateTokenAsync(CreateTokenRequest request) => Send<CreatedTokenDto>(HttpMethod.Post, "api/tokens", request);
     public Task RevokeTokenAsync(Guid id) => Send(HttpMethod.Delete, $"api/tokens/{id}");
+
+    public Task<List<UserDto>> UsersAsync() => Get<List<UserDto>>("api/users");
+    public Task<UserDto> SaveUserAsync(UserDto user) => user.Id == Guid.Empty
+        ? Send<UserDto>(HttpMethod.Post, "api/users", user)
+        : Send<UserDto>(HttpMethod.Put, $"api/users/{user.Id}", user);
+    public Task DeleteUserAsync(Guid id) => Send(HttpMethod.Delete, $"api/users/{id}");
+    public Task<List<RoleDto>> RolesAsync() => Get<List<RoleDto>>("api/roles");
+    public Task<RoleDto> SaveRoleAsync(RoleDto role) => role.Id == Guid.Empty
+        ? Send<RoleDto>(HttpMethod.Post, "api/roles", role)
+        : Send<RoleDto>(HttpMethod.Put, $"api/roles/{role.Id}", role);
+    public Task DeleteRoleAsync(Guid id) => Send(HttpMethod.Delete, $"api/roles/{id}");
 
     private Task<T> Get<T>(string url) => Send<T>(HttpMethod.Get, url);
 
@@ -63,9 +80,9 @@ public sealed class Api(HttpClient http, TokenStore tokens)
         return await response.Content.ReadFromJsonAsync<T>() ?? throw new ApiException(["The server sent an empty answer."]);
     }
 
-    private async Task Send(HttpMethod method, string url)
+    private async Task Send(HttpMethod method, string url, object? body = null)
     {
-        using var response = await SendCore(method, url, null);
+        using var response = await SendCore(method, url, body);
     }
 
     private async Task<HttpResponseMessage> SendCore(HttpMethod method, string url, object? body)
@@ -83,7 +100,7 @@ public sealed class Api(HttpClient http, TokenStore tokens)
             throw new ApiException(["The server could not be reached."]);
         }
         if (response.IsSuccessStatusCode) return response;
-        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized) tokens.MarkRequired();
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized) session.MarkSignInRequired();
 
         using (response)
         {

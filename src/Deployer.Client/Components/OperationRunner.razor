@@ -1,5 +1,6 @@
 @implements IDisposable
 @inject Api Api
+@inject Session Session
 
 @* Runs one operation and shows the run. It renders whatever the run reports: steps, their status, and
    the input a paused step asks for. It has no knowledge of what any step type does. *@
@@ -12,9 +13,16 @@
                 <p>@Operation.Description</p>
             }
         </div>
-        <button class="primary" disabled="@(_busy || (_run is not null && !Format.IsFinished(_run.Status)))" @onclick="Start">
-            @(_run is null ? "Start" : "Start again")
-        </button>
+        @if (Session.Can(ApiScopes.RunsWrite))
+        {
+            <button class="primary" disabled="@(_busy || (_run is not null && !Format.IsFinished(_run.Status)))" @onclick="Start">
+                @(_run is null ? "Start" : "Start again")
+            </button>
+        }
+        else
+        {
+            <span class="muted">You can look, but your roles do not let you start this.</span>
+        }
     </div>
 
     <Errors Messages="_errors" />
@@ -136,6 +144,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!Session.Can(ApiScopes.RunsRead)) return; // nothing to show: the history and logs are not theirs to see
         await Guard(async () =>
         {
             _history = await Api.RunsAsync(Operation.Id);

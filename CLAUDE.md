@@ -23,16 +23,23 @@ Read `docs/ARCHITECTURE.md` before changing anything structural. The rules below
    `HasColumnType`, raw SQL or engine-specific functions; `DateTime` in UTC, never `DateTimeOffset`; max
    length on indexed strings. Migrations exist per engine, in `Deployer.Data.Sqlite` and
    `Deployer.Data.MySql`, and must always be changed together.
-   **Until the first real deployment** (the user will say when), do not add migrations: after a model
-   change run `scripts/reset-migrations.sh`, which rebuilds the single `Initial` migration for both
-   engines and deletes the local database. After that point, `scripts/add-migration.sh Name` only.
+   **The application is deployed** (first real database: 2026-12-23). Migrations are additive: after a
+   model change run `scripts/add-migration.sh Name`. Never edit, regenerate or delete a migration that
+   has been committed, and never wipe a database to get out of a migration problem.
 5. **Secrets** go in `FieldKind.Secret` fields of a credential type. They are encrypted at rest and never
    returned by the API. Do not put secrets in provider/environment config fields.
 
-6. **Every API action requires a scope** (`[RequireScope(ApiScopes.X)]`, or `[Authorize]` for the two
-   that any token may call). The browser UI is an ordinary API client with a token; never add an endpoint
-   or a path that bypasses token authentication, and never add UI-only server behaviour. Whatever the UI
-   can do, the API (and so the `deployer` skill) can do.
+6. **Every API action requires a permission** (`[RequireScope(ApiScopes.X)]`, or `[Authorize]` for the few
+   that anyone signed in may call). People sign in as **users**; a user has the permissions of their
+   **roles** and nothing else; the built-in Administrator role grants everything. Signing in yields a
+   session token and scripts use access tokens, and both are the same `Bearer` mechanism acting as a
+   user, so the browser UI is an ordinary API client: never add an endpoint or a path that bypasses it,
+   and never add UI-only server behaviour. Whatever the UI can do, the API (and so the `deployer` skill)
+   can do. The only anonymous actions are the ones that hand out a session (`/api/setup`,
+   `POST /api/session`). New capability that needs guarding = a new scope in `Deployer.Shared/Access.cs`,
+   never a check on a role name or a user name. **Nothing works without a signed-in user, in development
+   too**: no trusted addresses, no bypass setting. **Do not add password rules** (length, characters,
+   expiry): the owner has decided against them.
 
 7. **Account details live on hosting connections, not environments.** A `HostingConnection` (provider,
    account-level settings, credential) belongs to no project. An environment only maps a project onto a
@@ -57,11 +64,22 @@ When you add or change an endpoint or scope, update that skill's `SKILL.md` in t
 
 - Run: `dotnet run --project src/Deployer.Server` (http://localhost:5276, SQLite file `deployer.db`)
 - Test: `dotnet test`
-- First access token on a server: `dotnet run --project src/Deployer.Server -- token create --name me`
-- Model change (for now): `scripts/reset-migrations.sh`; after first deployment: `scripts/add-migration.sh Name`
+- First user on a server: open the UI (it offers to create the administrator while there are no users), or
+  `dotnet run --project src/Deployer.Server -- user create --name me --password …`
+- Model change: `scripts/add-migration.sh Name` (adds the migration to both engines)
+- Package and install on a server: `deploy/package.sh`, then `deploy/install.sh` there (see `deploy/README.md`)
+
+## Hosting rules
+
+- The client uses **relative addresses only** (`href="projects/new"`, `api/...`), because the application
+  may be served under a folder (`Hosting:PathBase`); the server rewrites `<base href>` in `index.html`.
+  Never write an address starting with `/` in the client.
+- Published output must run from any working directory and with no settings but environment variables.
 
 ## Known gaps (deliberate, not yet built)
 
-- Access is by API tokens with scopes only: there are no user accounts, and the UI asks for a token. With
-  `Access:TrustLocalhost` (on in Development only) local requests need no token and get every scope.
+- Permissions are per kind of thing (projects, hosting, credentials, runs, tokens, users), not per item:
+  a role cannot yet be limited to particular projects or environments.
+- Sign-in is by password only (no single sign-on, no second factor) and failed attempts are slowed, not
+  locked out.
 - Only one worker process is supported (run queue and environment locks are in-process).

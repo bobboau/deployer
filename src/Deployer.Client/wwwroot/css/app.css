@@ -203,6 +203,8 @@ input.mono { font-family: var(--mono); font-size: .9em; }
 fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 0 0 .85rem; padding: .6rem .9rem .1rem; }
 legend { font-weight: 600; font-size: .9rem; padding: 0 .3rem; }
 .topbar .push-right { margin-left: auto; }
+.topbar .who { display: flex; align-items: center; gap: .75rem; }
+table.table + .page-head { margin-top: 2.25rem; }
 
 /* Combobox */
 .combo { position: relative; max-width: 34rem; }

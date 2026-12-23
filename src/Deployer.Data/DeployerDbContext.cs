@@ -21,6 +21,9 @@ public class DeployerDbContext(DbContextOptions<DeployerDbContext> options)
     public DbSet<RunLogEntry> RunLogs => Set<RunLogEntry>();
     public DbSet<DeploymentRecord> Deployments => Set<DeploymentRecord>();
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Role> Roles => Set<Role>();
+    public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
@@ -92,6 +95,38 @@ public class DeployerDbContext(DbContextOptions<DeployerDbContext> options)
             e.Property(x => x.SecretHash).HasMaxLength(64);
             e.Property(x => x.Scopes).HasMaxLength(1000);
             e.HasIndex(x => x.SecretHash).IsUnique();
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        model.Entity<User>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.UserName).HasMaxLength(key);
+            e.Property(x => x.DisplayName).HasMaxLength(name);
+            e.Property(x => x.PasswordHash).HasMaxLength(300);
+            e.HasIndex(x => x.UserName).IsUnique();
+        });
+
+        model.Entity<Role>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.Name).HasMaxLength(key);
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.Property(x => x.Scopes).HasMaxLength(1000);
+            e.HasIndex(x => x.Name).IsUnique();
+            // Every database has this role from the start; it cannot be changed or deleted.
+            e.HasData(new Role
+            {
+                Id = Role.AdministratorId, Name = "Administrator", IsBuiltIn = true, Scopes = "*",
+                Description = "Everything, including managing users and roles.",
+            });
+        });
+
+        model.Entity<UserRole>(e =>
+        {
+            e.HasKey(x => new { x.UserId, x.RoleId });
+            e.HasOne<User>().WithMany(u => u.Roles).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Role).WithMany(r => r.Users).HasForeignKey(x => x.RoleId).OnDelete(DeleteBehavior.Cascade);
         });
 
         model.Entity<OperationRun>().Property(x => x.StartedBy).HasMaxLength(name);

@@ -49,11 +49,14 @@ case "${1:-}" in
   status)
     if running; then echo "Running (pid $(cat "$pid_file")) at http://localhost:5276"; else echo "Not started by this script."; fi
     if curl -fsS -o /dev/null "$url/" 2>/dev/null; then echo "$url answers."; else echo "$url does not answer."; fi
-    [[ -n "$token" ]] && echo "A token is saved." || echo "No token saved (fine while the server trusts localhost)." ;;
+    [[ -n "$token" ]] && echo "A token is saved." || echo "No token saved: run \"$0 token\" (after the first user exists) or put one in .claude/deployer.env." ;;
   token)
     scopes="${2:-*}"
-    secret="$(cd "$server_dir" && ASPNETCORE_ENVIRONMENT=Development dotnet run --no-launch-profile -v quiet -- \
-        token create --name "claude-skill $(date +%F)" --scopes "$scopes" | tail -1)"
+    # Tokens act as a user. "claude-skill" is this skill's own account (an administrator; its password is
+    # random and kept nowhere, so it can only be used through tokens). Creating it again fails harmlessly.
+    run_cli() { (cd "$server_dir" && ASPNETCORE_ENVIRONMENT=Development dotnet run --no-launch-profile -v quiet -- "$@"); }
+    run_cli user create --name claude-skill --display "Claude (deployer skill)" --password "$(openssl rand -hex 24)" >/dev/null 2>&1 || true
+    secret="$(run_cli token create --user claude-skill --name "claude-skill $(date +%F)" --scopes "$scopes" | tail -1)"
     [[ "$secret" == dpl_* ]] || { echo "Token creation failed." >&2; exit 1; }
     touch "$env_file"; chmod 600 "$env_file"
     { grep -v '^DEPLOYER_TOKEN=' "$env_file" || true; echo "DEPLOYER_TOKEN=$secret"; } >"$env_file.tmp" && mv "$env_file.tmp" "$env_file"

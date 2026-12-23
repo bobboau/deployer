@@ -26,6 +26,8 @@ public static class CoreServices
         services.AddScoped<LookupService>();
         services.AddScoped<RunService>();
         services.AddScoped<ApiTokenService>();
+        services.AddScoped<UserService>();
+        services.AddScoped<RoleService>();
         services.AddScoped<RunExecutor>();
 
         services.AddSingleton<IOperationStep, ListReleasesStep>();

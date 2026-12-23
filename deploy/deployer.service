@@ -1,0 +1,27 @@
+[Unit]
+Description=Deployer (deploys builds and releases to environments)
+After=network-online.target mysql.service
+Wants=network-online.target mysql.service
+
+[Service]
+Type=simple
+User=deployer
+Group=deployer
+WorkingDirectory=/var/lib/deployer
+# Settings, including the database password: /etc/deployer/deployer.env (root:deployer, 640).
+EnvironmentFile=/etc/deployer/deployer.env
+ExecStart=/usr/bin/dotnet /opt/deployer/app/Deployer.Server.dll
+Restart=always
+RestartSec=5
+# Runs in progress are stopped with the process; give a deployment a moment to finish its current call.
+TimeoutStopSec=30
+
+# The service only ever writes to its data folder (the key ring) and its private temp folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/deployer
+
+[Install]
+WantedBy=multi-user.target

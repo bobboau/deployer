@@ -112,6 +112,45 @@ public class ApiToken
     public DateTime? ExpiresAt { get; set; }
     public DateTime? LastUsedAt { get; set; }
     public DateTime? RevokedAt { get; set; }
+    /// <summary>The user the token acts as. A token with no user is not valid.</summary>
+    public Guid? UserId { get; set; }
+    /// <summary>True for the token a sign-in creates; those are not listed among a user's access tokens.</summary>
+    public bool IsSession { get; set; }
+}
+
+public class User
+{
+    public Guid Id { get; set; }
+    public string UserName { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    /// <summary>See PasswordHasher. Never the password.</summary>
+    public string PasswordHash { get; set; } = "";
+    public bool IsDisabled { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? LastSignInAt { get; set; }
+    public List<UserRole> Roles { get; set; } = [];
+}
+
+/// <summary>A named set of permissions. Users get permissions only through roles.</summary>
+public class Role
+{
+    /// <summary>The built-in role that grants everything.</summary>
+    public static readonly Guid AdministratorId = new("00000000-0000-0000-0000-0000000000a1");
+
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary>Space-separated scope keys.</summary>
+    public string Scopes { get; set; } = "";
+    public bool IsBuiltIn { get; set; }
+    public List<UserRole> Users { get; set; } = [];
+}
+
+public class UserRole
+{
+    public Guid UserId { get; set; }
+    public Guid RoleId { get; set; }
+    public Role? Role { get; set; }
 }
 
 public class RunLogEntry

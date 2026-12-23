@@ -1,0 +1,266 @@
+@page "/users"
+@inject Api Api
+@inject Session Session
+@inject IJSRuntime Js
+
+<PageTitle>Users · Deployer</PageTitle>
+
+<div class="page-head">
+    <h1>Users</h1>
+    @if (_user is null && _roles is not null)
+    {
+        <button class="primary" @onclick="() => { _user = new UserDto(); _role = null; _errors = null; }">New user</button>
+    }
+</div>
+
+<p class="hint">
+    Everyone who uses Deployer signs in as a user. A user can do what their roles allow, and nothing else.
+</p>
+
+<Errors Messages="_errors" />
+
+@if (_user is not null && _roles is not null)
+{
+    <form class="card" @onsubmit="SaveUser" @onsubmit:preventDefault="true">
+        <h2>@(_user.Id == Guid.Empty ? "New user" : $"Edit {_user.UserName}")</h2>
+        <div class="field">
+            <label for="user-name">User name *</label>
+            <input id="user-name" type="text" autocomplete="off" autocapitalize="none" @bind="_user.UserName" />
+            <small>What they type to sign in. Capital letters do not matter.</small>
+        </div>
+        <div class="field">
+            <label for="user-display">Full name</label>
+            <input id="user-display" type="text" autocomplete="off" @bind="_user.DisplayName" />
+        </div>
+        <div class="field">
+            <label for="user-password">@(_user.Id == Guid.Empty ? "Password *" : "New password")</label>
+            <input id="user-password" type="password" autocomplete="new-password" @bind="_user.Password"
+                   placeholder="@(_user.Id == Guid.Empty ? "" : "Leave empty to keep the current one")" />
+            @if (_user.Id != Guid.Empty)
+            {
+                <small>Setting a new password signs this user out everywhere.</small>
+            }
+        </div>
+        <fieldset>
+            <legend>Roles</legend>
+            @foreach (var role in _roles)
+            {
+                var id = $"user-role-{role.Id}";
+                <div class="field field-check">
+                    <input id="@id" type="checkbox" checked="@_user.RoleIds.Contains(role.Id)" @onchange="e => Toggle(_user.RoleIds, role.Id, e)" />
+                    <label for="@id">@role.Name</label>
+                    <small>@Describe(role)</small>
+                </div>
+            }
+        </fieldset>
+        <div class="field field-check">
+            <input id="user-disabled" type="checkbox" @bind="_user.IsDisabled" />
+            <label for="user-disabled">Disabled</label>
+            <small>A disabled user cannot sign in and their access tokens stop working. Nothing is deleted.</small>
+        </div>
+        <div class="actions">
+            <button type="submit" class="primary" disabled="@_busy">Save user</button>
+            <button type="button" @onclick="() => _user = null">Cancel</button>
+        </div>
+    </form>
+}
+
+@if (_users is null)
+{
+    @if (_errors is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+}
+else
+{
+    <table class="table">
+        <thead>
+            <tr><th>User</th><th>Roles</th><th>Last signed in</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var user in _users)
+            {
+                <tr>
+                    <td>
+                        <strong>@user.UserName</strong>
+                        @if (user.Id == Session.Me?.UserId) { <span class="muted"> (you)</span> }
+                        @if (user.IsDisabled) { <span class="status status-failed">Disabled</span> }
+                        <div class="muted">@user.DisplayName</div>
+                    </td>
+                    <td>@(user.RoleIds.Count == 0 ? "None" : string.Join(", ", _roles!.Where(r => user.RoleIds.Contains(r.Id)).Select(r => r.Name)))</td>
+                    <td class="muted">@(user.LastSignInAt is null ? "never" : Format.When(user.LastSignInAt))</td>
+                    <td class="right">
+                        <button @onclick="() => EditUser(user)">Edit</button>
+                        <button class="danger" @onclick="() => DeleteUser(user)">Delete</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<div class="page-head">
+    <h1 id="roles">Roles</h1>
+    @if (_role is null && _roles is not null)
+    {
+        <button class="primary" @onclick="() => { _role = new RoleDto(); _user = null; _errors = null; }">New role</button>
+    }
+</div>
+
+<p class="hint">
+    A role is a set of permissions with a name. Give a role to the users who should have those permissions;
+    a user with several roles has the permissions of all of them.
+</p>
+
+@if (_role is not null && Session.Me is { } me)
+{
+    <form class="card" @onsubmit="SaveRole" @onsubmit:preventDefault="true">
+        <h2>@(_role.Id == Guid.Empty ? "New role" : $"Edit {_role.Name}")</h2>
+        <div class="field">
+            <label for="role-name">Name *</label>
+            <input id="role-name" type="text" @bind="_role.Name" placeholder="For example: Deployers" />
+        </div>
+        <div class="field">
+            <label for="role-description">Description</label>
+            <input id="role-description" type="text" @bind="_role.Description" placeholder="Who this is for" />
+        </div>
+        <fieldset>
+            <legend>Permissions</legend>
+            @foreach (var scope in me.KnownScopes)
+            {
+                var id = $"role-scope-{scope.Key}";
+                <div class="field field-check">
+                    <input id="@id" type="checkbox" checked="@_role.Scopes.Contains(scope.Key)" @onchange="e => Toggle(_role.Scopes, scope.Key, e)" />
+                    <label for="@id">@scope.Label</label>
+                    <small>@scope.Description</small>
+                </div>
+            }
+        </fieldset>
+        <div class="actions">
+            <button type="submit" class="primary" disabled="@_busy">Save role</button>
+            <button type="button" @onclick="() => _role = null">Cancel</button>
+        </div>
+    </form>
+}
+
+@if (_roles is not null)
+{
+    <table class="table">
+        <thead>
+            <tr><th>Role</th><th>Permissions</th><th>Users</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var role in _roles)
+            {
+                <tr>
+                    <td><strong>@role.Name</strong><div class="muted">@role.Description</div></td>
+                    <td>@Describe(role)</td>
+                    <td>@role.UserCount</td>
+                    <td class="right">
+                        @if (role.IsBuiltIn)
+                        {
+                            <span class="muted">Built in</span>
+                        }
+                        else
+                        {
+                            <button @onclick="() => EditRole(role)">Edit</button>
+                            <button class="danger" @onclick="() => DeleteRole(role)">Delete</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<UserDto>? _users;
+    private List<RoleDto>? _roles;
+    private UserDto? _user;
+    private RoleDto? _role;
+    private IReadOnlyList<string>? _errors;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => Guard(Load);
+
+    private async Task Load()
+    {
+        _roles = await Api.RolesAsync();
+        _users = await Api.UsersAsync();
+    }
+
+    private static string Describe(RoleDto role) => ApiScopes.Describe(role.Scopes);
+
+    private static void Toggle<T>(List<T> list, T item, ChangeEventArgs e)
+    {
+        list.Remove(item);
+        if (e.Value is true) list.Add(item);
+    }
+
+    private void EditUser(UserDto user)
+    {
+        _errors = null;
+        _role = null;
+        _user = new UserDto { Id = user.Id, UserName = user.UserName, DisplayName = user.DisplayName, IsDisabled = user.IsDisabled, RoleIds = [.. user.RoleIds] };
+    }
+
+    private void EditRole(RoleDto role)
+    {
+        _errors = null;
+        _user = null;
+        _role = new RoleDto { Id = role.Id, Name = role.Name, Description = role.Description, Scopes = [.. role.Scopes] };
+    }
+
+    private Task SaveUser() => Guard(async () =>
+    {
+        await Api.SaveUserAsync(_user!);
+        _user = null;
+        await Load();
+    });
+
+    private Task SaveRole() => Guard(async () =>
+    {
+        await Api.SaveRoleAsync(_role!);
+        _role = null;
+        await Load();
+    });
+
+    private async Task DeleteUser(UserDto user)
+    {
+        if (!await Js.InvokeAsync<bool>("confirm", $"Delete the user '{user.UserName}' and their access tokens? To keep the account but stop it being used, disable it instead.")) return;
+        await Guard(async () =>
+        {
+            await Api.DeleteUserAsync(user.Id);
+            await Load();
+        });
+    }
+
+    private async Task DeleteRole(RoleDto role)
+    {
+        if (!await Js.InvokeAsync<bool>("confirm", $"Delete the role '{role.Name}'?")) return;
+        await Guard(async () =>
+        {
+            await Api.DeleteRoleAsync(role.Id);
+            await Load();
+        });
+    }
+
+    private async Task Guard(Func<Task> action)
+    {
+        _busy = true;
+        _errors = null;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

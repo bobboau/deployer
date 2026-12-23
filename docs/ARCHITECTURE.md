@@ -187,10 +187,10 @@ by a provider module would be. Keep them that way.
   when this was written).
 - Migrations are per engine, in `Deployer.Data.Sqlite` and `Deployer.Data.MySql`. Each has a design-time
   factory, so migrations are generated without a running database. Always change both together.
-- **Pre-release rule:** until the application is first deployed there is exactly one migration, `Initial`,
-  and it is regenerated (with the local database wiped) on every model change:
-  `scripts/reset-migrations.sh`. From the first deployment on, that script is retired and changes are
-  additive: `scripts/add-migration.sh Name`.
+- Migrations are additive: `scripts/add-migration.sh Name` adds one to every engine. A committed migration
+  is never edited or regenerated, because deployed databases have already applied it. (Before the first
+  deployment, 2026-12-23, there was a single `Initial` migration that was rebuilt on every model change;
+  that is over.) The server applies pending migrations when it starts.
 - Portability rules for the model: no `HasColumnType`, no raw SQL, no engine functions; `DateTime` (UTC)
   instead of `DateTimeOffset` (SQLite cannot sort it); max length on every indexed string (MySQL
   requires it); enums stored as strings; keys are client- or app-assigned GUIDs (`ValueGeneratedNever`).
@@ -201,26 +201,60 @@ by a provider module would be. Keep them that way.
 - Secret fields (`FieldKind.Secret`) exist only on credential types. They are encrypted with ASP.NET Core
   Data Protection before being stored, are write-only through the API (a blank value on save keeps the
   stored one), and are decrypted only to build the `ProviderContext` for a provider call.
-- Data Protection keys are stored in the application database so that any hosting works out of the box.
-  That means the keys sit beside the ciphertext. **For production, protect the key ring** (for example
-  `ProtectKeysWith…` a certificate or a cloud key vault) in `Program.cs`.
+- Data Protection keys: with `Secrets:KeyDirectory` set, the key ring is kept in that folder, apart from
+  the database, so a database dump alone cannot decrypt credentials. **That folder must be backed up with
+  the database**: without its keys every stored secret has to be entered again. Without the setting
+  (local development) the keys are stored in the application database, beside the ciphertext.
+- The key files themselves are not encrypted; the folder's permissions protect them. To go further, add
+  `ProtectKeysWith…` (a certificate or a key vault) in `Program.cs`.
 
-## Access: tokens and scopes
+## Hosting
 
-- The API has one way in: an access token in `Authorization: Bearer`, checked by
-  `Server/Auth/ApiAuthentication.cs`. Tokens are random secrets stored only as SHA-256 hashes
-  (`ApiTokenService`), with scopes, optional expiry and revocation.
-- Every action declares the single scope it needs with `[RequireScope]`. Scopes are defined once, in
-  `Deployer.Shared/Access.cs`, with their descriptions; the UI and `GET /api/me` list them from there.
-  Areas: projects, hosting, credentials, runs, tokens. Reads and writes are separate scopes per area, and `runs:write` is the one that can cause a deployment.
-- A token can only create tokens with scopes it holds itself.
-- **The web UI is just another API client.** It stores a token in the browser and has that token's scopes.
-  There is no cookie session, no UI-only endpoint and no bypass, so anything a person can do in the UI a
-  script or agent with the same scopes can do through the API, and nothing more.
-- `Access:TrustLocalhost` (Development only) treats tokenless loopback requests as holding `*`. It is
-  ignored when forwarding headers are present, and must stay off in deployment.
-- The first token is created out of band: `Deployer.Server token create --name …`.
-- Runs record the name of the token that started them (`StartedBy`).
+- The server hosts the client: one process serves the API and the Blazor WebAssembly files
+  (`MapStaticAssets`), and `Server/Hosting/ClientPage.cs` answers every other address with `index.html`.
+- `Hosting:PathBase` (for example `/deployer`) serves everything under a folder, for a reverse proxy that
+  gives the application part of a site. The proxy passes the path on unchanged. The client has only
+  relative addresses, so the one thing that changes is `<base href>`, which `ClientPage` rewrites.
+- `index.html` loads `_framework/blazor.webassembly.js` by its plain name. Do not switch to the
+  `#[.{fingerprint}]` placeholders (`OverrideHtmlAssetPlaceholders`): publishing the server leaves them
+  unresolved, and the published page then loads nothing.
+- When there is a `wwwroot` beside the binaries (published output), the content root is that folder, so
+  the server works from any working directory.
+- `deploy/` holds the packaging and install scripts for a Linux server; `deploy/README.md` explains them.
+
+## Access: users, roles and tokens
+
+- **Users** sign in with a name and a password (`UserService`). Passwords are stored as salted PBKDF2
+  hashes (`PasswordHasher`) and there are deliberately no rules about what a password must be.
+- **Roles** are named sets of permissions (`RoleService`). A user's permissions are the union of their
+  roles'; a user with no role can do nothing. The Administrator role is built in (seeded by the model,
+  fixed id), grants `*`, and cannot be changed or deleted; all other roles are defined in the UI. The
+  services refuse any change that would leave no enabled user holding `*`.
+- **Permissions are the scopes** in `Deployer.Shared/Access.cs` (key, short label, description); the UI
+  and `GET /api/me` list them from there. Areas: projects, hosting, credentials, runs, tokens, users.
+  Reads and writes are separate per area, and `runs:write` is the one that can cause a deployment. Every
+  action declares the single scope it needs with `[RequireScope]`. Code never tests a role or user name.
+- **One way into the API**: `Authorization: Bearer dpl_…`, checked by `Server/Auth/ApiAuthentication.cs`.
+  The token is either a *session* (what `POST /api/session` returns for a correct password; 30 days) or an
+  *access token* a user made for a program. Both are rows of `ApiToken`, stored only as SHA-256 hashes,
+  and both act as their user: on every request the token's scopes are intersected with what the user's
+  roles grant at that moment, so changing a role or disabling a user takes effect at once. A token
+  without a user is not valid.
+- A caller can only create tokens with scopes it holds itself, and only for itself unless it has
+  `users:manage`.
+- **The web UI is just another API client.** It keeps its session token in the browser. There is no
+  cookie, no UI-only endpoint and no bypass, so anything a person can do in the UI a script or agent
+  acting as the same user can do through the API, and nothing more. The UI hides what the user's
+  permissions do not allow, but that is a courtesy: the server decides.
+- The only actions that answer without a token are the ones that hand one out: `GET/POST /api/setup`
+  (creates the first user, an administrator, and works only while there are no users) and
+  `POST /api/session`.
+- `Deployer.Server user …` / `token …` on the server's command line (`Auth/AdminCommand.cs`) create users,
+  reset passwords and create tokens directly in the database, for bootstrapping and lost passwords.
+- **Nothing works without a user**, in development as well. There was once a setting that trusted requests
+  from the server's own machine; it was removed on purpose. Do not add trusted addresses, a development
+  bypass or an anonymous mode: a developer signs in like anyone else, and tools use an access token.
+- Runs record the name of the user who started them (`StartedBy`).
 - `/api/openapi.json` describes the API. `.claude/skills/deployer` is the agent-facing guide to it; keep
   it in step with the controllers.
 

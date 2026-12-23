@@ -1,63 +1,118 @@
 @inherits LayoutComponentBase
 @implements IDisposable
-@inject TokenStore Tokens
+@inject Session Session
+@inject Api Api
 @inject NavigationManager Navigation
 
 <header class="topbar">
     <a class="brand" href="">Deployer</a>
-    <nav>
-        <NavLink href="" Match="NavLinkMatch.All">Projects</NavLink>
-        <NavLink href="hosting">Hosting</NavLink>
-        <NavLink href="credentials">Credentials</NavLink>
-        <NavLink href="tokens">Access tokens</NavLink>
-    </nav>
-    @if (Tokens.HasToken)
+    @if (Session.Me is { } me)
     {
-        <button class="push-right" @onclick="SignOut">Forget my token</button>
+        <nav>
+            @if (Session.Can(ApiScopes.ProjectsRead)) { <NavLink href="" Match="NavLinkMatch.All">Projects</NavLink> }
+            @if (Session.Can(ApiScopes.HostingRead)) { <NavLink href="hosting">Hosting</NavLink> }
+            @if (Session.Can(ApiScopes.CredentialsRead)) { <NavLink href="credentials">Credentials</NavLink> }
+            @if (Session.Can(ApiScopes.TokensManage)) { <NavLink href="tokens">Access tokens</NavLink> }
+            @if (Session.Can(ApiScopes.UsersManage)) { <NavLink href="users">Users</NavLink> }
+        </nav>
+        <span class="push-right who">
+            <a href="account" title="Your account">@(me.DisplayName is { Length: > 0 } ? me.DisplayName : me.Name)</a>
+            <button @onclick="SignOut">Sign out</button>
+        </span>
     }
 </header>
 
 <main>
-    @if (Tokens.Required)
+    @if (Session.SignInRequired)
     {
-        <section class="card signin">
-            <h1>Access token needed</h1>
-            <p class="hint">
-                This server only answers requests that carry an access token. Paste one to continue; it is kept
-                in this browser. An administrator can create one on the server with
-                <code>Deployer.Server token create --name you</code>.
-            </p>
+        <form class="card signin" @onsubmit="Submit" @onsubmit:preventDefault="true">
+            @if (_setup)
+            {
+                <h1>Create the first user</h1>
+                <p class="hint">
+                    Nobody has an account on this server yet. The account you create now is an administrator:
+                    it can do everything, including adding the other users.
+                </p>
+            }
+            else
+            {
+                <h1>Sign in</h1>
+            }
+            <Errors Messages="_errors" />
             <div class="field">
-                <label for="signin-token">Access token</label>
-                <input id="signin-token" type="password" autocomplete="off" @bind="_token" placeholder="dpl_…" />
+                <label for="signin-name">User name</label>
+                <input id="signin-name" type="text" autocomplete="username" autocapitalize="none" @bind="_request.UserName" />
             </div>
-            <button class="primary" disabled="@string.IsNullOrWhiteSpace(_token)" @onclick="SignIn">Continue</button>
-        </section>
+            <div class="field">
+                <label for="signin-password">Password</label>
+                <input id="signin-password" type="password" autocomplete="@(_setup ? "new-password" : "current-password")" @bind="_request.Password" />
+            </div>
+            <button type="submit" class="primary" disabled="@_busy">@(_setup ? "Create and sign in" : "Sign in")</button>
+        </form>
     }
-    else
+    else if (Session.Me is { Scopes.Count: 0 } && !Navigation.Uri.EndsWith("/account"))
+    {
+        <div class="empty">
+            <p>You are signed in, but you have not been given a role yet, so there is nothing you can see or do.</p>
+            <p>Ask an administrator to give your account a role.</p>
+        </div>
+    }
+    else if (Session.Me is not null)
     {
         @Body
+    }
+    else if (_errors is not null)
+    {
+        <Errors Messages="_errors" />
     }
 </main>
 
 @code {
-    private string _token = "";
+    private SignInRequest _request = new();
+    private IReadOnlyList<string>? _errors;
+    private bool _setup, _busy;
 
-    protected override void OnInitialized() => Tokens.Changed += Refresh;
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += Refresh;
+        try
+        {
+            Session.SetMe(await Api.MeAsync());
+        }
+        catch (ApiException ex)
+        {
+            if (!Session.SignInRequired) { _errors = ex.Errors; return; }
+            try { _setup = (await Api.SetupStateAsync()).SetupRequired; }
+            catch (ApiException) { /* the sign-in form is the right thing to show either way */ }
+        }
+    }
 
     private void Refresh() => InvokeAsync(StateHasChanged);
 
-    private async Task SignIn()
+    private async Task Submit()
     {
-        await Tokens.SetAsync(_token);
-        Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+        _busy = true;
+        _errors = null;
+        try
+        {
+            var session = _setup ? await Api.SetupAsync(_request) : await Api.SignInAsync(_request);
+            await Session.SetTokenAsync(session.Token);
+            Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+        }
+        catch (ApiException ex)
+        {
+            _errors = ex.Errors;
+            _busy = false;
+        }
     }
 
     private async Task SignOut()
     {
-        await Tokens.SetAsync(null);
-        Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+        try { await Api.SignOutAsync(); }
+        catch (ApiException) { /* the session is forgotten here regardless */ }
+        await Session.SetTokenAsync(null);
+        Navigation.NavigateTo(Navigation.BaseUri, forceLoad: true);
     }
 
-    public void Dispose() => Tokens.Changed -= Refresh;
+    public void Dispose() => Session.Changed -= Refresh;
 }

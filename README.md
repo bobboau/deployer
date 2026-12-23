@@ -8,30 +8,38 @@ Sources and deployment targets are plugins. GitHub (releases, Actions builds, ta
 are included; others are added without touching the rest of the application. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Access tokens
+## Users, roles and access tokens
 
-The API, and therefore the web UI, only answers requests that carry an access token
-(`Authorization: Bearer dpl_…`). Each token has scopes:
+Everyone signs in as a user. The first time the UI is opened on a new server it asks you to create the
+first user, who is an administrator; more users and roles are then made on the *Users* page.
 
-| Scope | Allows |
+A **role** is a named set of permissions, and a user can do what their roles allow. The built-in
+*Administrator* role allows everything. The permissions:
+
+| Permission | Allows |
 | --- | --- |
-| `projects:read` / `projects:write` | see / change projects, environments and operations |
-| `credentials:read` / `credentials:write` | list / change credentials (secrets are never readable) |
-| `hosting:read` / `hosting:write` | see / change connections to hosting services |
-| `runs:read` / `runs:write` | see runs and logs / start, answer and cancel runs (this is what deploys) |
-| `tokens:manage` | create and revoke tokens |
+| `projects:read` / `projects:write` | see / create, change and delete projects, environments and operations |
+| `hosting:read` / `hosting:write` | see / create, change and delete connections to hosting services |
+| `credentials:read` / `credentials:write` | see / create, change and delete credentials (secrets are never readable) |
+| `runs:read` / `runs:write` | see runs and logs / start operations and answer their prompts (this is what deploys) |
+| `tokens:manage` | create and revoke your own access tokens |
+| `users:manage` | manage users and roles; see and revoke anyone's tokens |
 | `*` | everything |
 
-Create the first token on the server, then make more on the UI's *Access tokens* page:
+Scripts and other programs use **access tokens** (`Authorization: Bearer dpl_…`), made on the *Access
+tokens* page. A token acts as a user and can do at most what that user can; it can be limited further.
+
+From the server's own command line, for a first user without the UI or a lost password:
 
 ```bash
-dotnet run --project src/Deployer.Server -- token create --name me                  # all scopes
-dotnet run --project src/Deployer.Server -- token create --name ci --scopes runs:read,runs:write --days 90
+dotnet run --project src/Deployer.Server -- user create --name me --password …      # an administrator
+dotnet run --project src/Deployer.Server -- user password --name me --password …
+dotnet run --project src/Deployer.Server -- token create --user ci --name nightly --scopes runs:read,runs:write --days 90
 ```
 
-Only a hash of each token is stored, and a token can never grant more than its creator holds. In
-Development, `Access:TrustLocalhost` is on: requests from the same machine need no token. Leave it off when
-deployed. The API contract is at `/api/openapi.json`.
+Passwords are stored only as salted hashes and tokens only as hashes. There are no rules about what a
+password must contain. Nothing works without signing in, in development as well: there is no trusted
+address and no bypass.
 
 ## Run locally
 
@@ -50,14 +58,16 @@ Open http://localhost:5276. A SQLite database (`deployer.db`) is created and mig
 | `Database:Provider` | `Sqlite` | `Sqlite` or `MySql` |
 | `ConnectionStrings:Default` | `Data Source=deployer.db` | Connection string for that engine |
 | `Database:MigrateOnStartup` | `true` | Apply pending migrations when the server starts |
-| `Access:TrustLocalhost` | `false` (`true` in Development) | Give tokenless requests from the same machine every scope |
+| `Hosting:PathBase` | (none) | Folder the application is served under behind a reverse proxy, e.g. `/deployer` |
+| `Secrets:KeyDirectory` | (none) | Folder for the keys that encrypt stored credentials; without it they are kept in the database |
 
-For a deployed environment, set them as environment variables:
+For a deployed environment they are environment variables (`Database__Provider=MySql`,
+`ConnectionStrings__Default=…`); `deploy/install.sh` writes them for you.
 
-```bash
-Database__Provider=MySql
-ConnectionStrings__Default="Server=…;Database=deployer;Uid=…;Pwd=…"
-```
+## Deploying to a server
+
+`deploy/package.sh` builds a package; `deploy/install.sh`, run as root on a Debian/Ubuntu server with
+MySQL, installs or updates it as a systemd service. See [deploy/README.md](deploy/README.md).
 
 ## Authenticating to GitHub and Azure
 
@@ -77,7 +87,5 @@ encrypted.
 
 ```bash
 dotnet test                         # unit, engine and architecture tests
-scripts/reset-migrations.sh         # after changing the EF model, while nothing is deployed yet: rebuilds
-                                    # the single Initial migration for every engine and wipes the local db
-scripts/add-migration.sh AddThing   # once a real database exists: adds a migration for every engine
+scripts/add-migration.sh AddThing   # after changing the EF model: adds a migration for every engine
 ```
