@@ -37,6 +37,9 @@ then `HTTP <code>` on stderr, and exits non-zero. Pipe through `python3 -m json.
   made on its Access tokens page: put
   `DEPLOYER_URL=` and `DEPLOYER_TOKEN=` in `.claude/deployer.env`. Never print, commit or paste a token,
   and never ask for, store or send anyone's password: do not call `POST /api/session` yourself.
+- Other servers each have their own settings file: `.claude/deployer-<name>.env`, used with
+  `DEPLOYER_SERVER=<name> $D api …` (for example `DEPLOYER_SERVER=odin`). Without it the helper talks to the
+  local development server. Say which server you are about to change before you change it.
 - A deployed server may live under a folder: include it in the address, with no trailing slash
   (`DEPLOYER_URL=http://server/deployer`). Installing and updating a server is `deploy/README.md`, not
   this skill.
@@ -154,6 +157,17 @@ leave out of `environments` or `operations` is deleted.
   set that key to the chosen option's `label`.
 - All config values are strings, including numbers and booleans (`"20"`, `"true"`).
 - A step's result is available to later steps as `${stepName}` or a path such as `${build.commitSha}`.
+- A project and each operation have `description` (one line) and `notes` (Markdown, any length; raw HTML in it is shown as text).
+- An operation may carry `"schedule"`: `{"enabled": true, "kind": "Daily" | "Weekly" | "Monthly" | "Interval",
+  "time": "02:30", "dayOfWeek": "Sunday", "dayOfMonth": 1, "everyMinutes": 60}` (only the members its kind
+  uses matter). Times are in the server's zone (`serverTimeZone` in the catalog). The server answers with
+  `nextRunAt` (UTC). Scheduled runs have `startedBy: "schedule"`. Leave `schedule` out, or set
+  `enabled: false`, for an operation that only starts by hand. **Adding a schedule to an operation that
+  deploys makes it deploy unattended**: do it only when the user asked for exactly that.
+- `data.export` saves an environment to a file; it works for target types that can be exported (a
+  database, for example) and fails with a clear message for the others.
+- File steps (`file.*`) work only inside the server's file area; write paths relative to it
+  (`backups/site/daily`), never absolute. `file.keep-newest` deletes files.
 - Validation errors come back as a 400 with a precise message per problem; fix and resend.
 - In a shell, write the JSON to a file and pass `@file` as the body, so `${…}` is not expanded by bash.
 

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deployer.Abstractions\Deployer.Abstractions.csproj" />
+    <PackageReference Include="Microsoft.SqlServer.DacFx" Version="170.6.60" />
+  </ItemGroup>
+
+</Project>

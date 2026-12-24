@@ -1,0 +1,65 @@
+@* A text box for Markdown: buttons for the common formatting, and a preview of how it will look. *@
+@inject IJSRuntime Js
+
+<div class="md-editor">
+    <div class="md-toolbar" role="toolbar" aria-label="Formatting">
+        @if (!_preview)
+        {
+            <button type="button" title="Bold" @onclick='() => Wrap("**", "**", "bold text")'><strong>B</strong></button>
+            <button type="button" title="Italic" @onclick='() => Wrap("*", "*", "italic text")'><em>I</em></button>
+            <button type="button" title="Heading" @onclick='() => Prefix("## ")'>H</button>
+            <button type="button" title="Bulleted list" @onclick='() => Prefix("- ")'>• List</button>
+            <button type="button" title="Numbered list" @onclick='() => Prefix("1. ")'>1. List</button>
+            <button type="button" title="Checklist" @onclick='() => Prefix("- [ ] ")'>☐ Tasks</button>
+            <button type="button" title="Quote" @onclick='() => Prefix("> ")'>❝</button>
+            <button type="button" title="Code" @onclick='() => Wrap("`", "`", "code")'><code>&lt;/&gt;</code></button>
+            <button type="button" title="Link" @onclick='() => Wrap("[", "](https://)", "link text")'>Link</button>
+        }
+        <span class="md-toolbar-end">
+            <button type="button" aria-pressed="@(_preview ? "true" : "false")" @onclick="() => _preview = !_preview">
+                @(_preview ? "Edit" : "Preview")
+            </button>
+        </span>
+    </div>
+    @if (_preview)
+    {
+        <div class="md-preview">
+            @if (string.IsNullOrWhiteSpace(Value))
+            {
+                <p class="muted">Nothing written yet.</p>
+            }
+            <MarkdownText Text="@Value" />
+        </div>
+    }
+    else
+    {
+        <textarea id="@Id" rows="@Rows" value="@Value" spellcheck="true"
+                  @oninput="e => Set(e.Value?.ToString())"></textarea>
+    }
+</div>
+<small>Markdown: <code>**bold**</code>, <code>## heading</code>, <code>- list</code>, <code>[text](https://address)</code>, tables with <code>|</code>.</small>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+    [Parameter] public int Rows { get; set; } = 5;
+
+    private bool _preview;
+
+    private Task Set(string? value)
+    {
+        Value = value;
+        return ValueChanged.InvokeAsync(value);
+    }
+
+    private async Task Wrap(string before, string after, string placeholder)
+    {
+        if (await Js.InvokeAsync<string?>("deployerMarkdown.wrap", Id, before, after, placeholder) is { } text) await Set(text);
+    }
+
+    private async Task Prefix(string prefix)
+    {
+        if (await Js.InvokeAsync<string?>("deployerMarkdown.prefixLines", Id, prefix) is { } text) await Set(text);
+    }
+}

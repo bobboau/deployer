@@ -18,7 +18,10 @@ public static class CoreServices
         services.AddSingleton<RunCancellation>();
         services.AddSingleton<EnvironmentLocks>();
         services.AddSingleton<RunLog>();
+        services.AddOptions<FileAreaOptions>();
+        services.AddSingleton<FileArea>();
         services.AddHostedService<RunWorker>();
+        services.AddHostedService<ScheduleWorker>();
 
         services.AddScoped<CredentialService>();
         services.AddScoped<ProjectService>();
@@ -29,6 +32,7 @@ public static class CoreServices
         services.AddScoped<UserService>();
         services.AddScoped<RoleService>();
         services.AddScoped<RunExecutor>();
+        services.AddScoped<Scheduler>();
 
         services.AddSingleton<IOperationStep, ListReleasesStep>();
         services.AddSingleton<IOperationStep, ListBuildsStep>();
@@ -38,6 +42,12 @@ public static class CoreServices
         services.AddSingleton<IOperationStep, DeployArtifactStep>();
         services.AddSingleton<IOperationStep, RequireDeployedStep>();
         services.AddSingleton<IOperationStep, ListDeployedStep>();
+        services.AddSingleton<IOperationStep, ExportToFileStep>();
+        services.AddSingleton<IOperationStep, CopyFileStep>();
+        services.AddSingleton<IOperationStep, MoveFileStep>();
+        services.AddSingleton<IOperationStep, CompressFileStep>();
+        services.AddSingleton<IOperationStep, NewestFileStep>();
+        services.AddSingleton<IOperationStep, KeepNewestFilesStep>();
         return services;
     }
 }

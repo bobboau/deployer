@@ -10,6 +10,7 @@ installer adds the ASP.NET Core 10 runtime from the distribution's packages.
 | `/opt/deployer/app` | the application (replaced on every update; the previous one is kept as `app.old`) |
 | `/etc/deployer/deployer.env` | settings, including the database password (`root:deployer`, 640) |
 | `/var/lib/deployer/keys` | the keys that encrypt stored credentials. **Back this up with the database** |
+| `/var/lib/deployer/files` | the file area: the only folder operation steps can read and write (backups they make, for example). Another folder: `Files__Root=` in the settings file, and add it to `ReadWritePaths=` of the service |
 | MySQL database `deployer`, user `deployer@localhost` | all application data |
 | `deployer.service`, account `deployer` | the service; listens on `127.0.0.1:5276` only |
 

@@ -12,6 +12,7 @@
             {
                 <p>@Operation.Description</p>
             }
+            <div class="notes"><MarkdownText Text="@Operation.Notes" /></div>
         </div>
         @if (Session.Can(ApiScopes.RunsWrite))
         {

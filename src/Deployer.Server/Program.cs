@@ -25,6 +25,9 @@ else
     dataProtection.PersistKeysToDbContext<DeployerDbContext>();
 
 builder.Services.AddDeployerCore();
+// "Files:Root" is the one folder operation steps may read and write files in (backups, for example).
+// Without it: a "files" folder in the working directory.
+builder.Services.Configure<Deployer.Core.Engine.FileAreaOptions>(builder.Configuration.GetSection("Files"));
 ApiAuthentication.AddApiAuthentication(builder.Services, builder.Configuration);
 builder.Services.AddOpenApi();
 builder.Services.AddProviderModules();

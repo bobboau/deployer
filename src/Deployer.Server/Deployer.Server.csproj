@@ -15,6 +15,7 @@
          No other file in this project may use their types. See docs/ARCHITECTURE.md. -->
     <ProjectReference Include="..\Deployer.Providers.GitHub\Deployer.Providers.GitHub.csproj" />
     <ProjectReference Include="..\Deployer.Providers.Azure\Deployer.Providers.Azure.csproj" />
+    <ProjectReference Include="..\Deployer.Providers.SqlServer\Deployer.Providers.SqlServer.csproj" />
   </ItemGroup>
 
 </Project>

@@ -20,6 +20,9 @@ public sealed class TestApp : IAsyncDisposable
     public FakeSource Source { get; } = new();
     public FakeTarget Target { get; } = new();
 
+    /// <summary>This test's file area: a folder of its own, removed afterwards.</summary>
+    public string Files { get; } = Directory.CreateTempSubdirectory("deployer-test-files-").FullName;
+
     public TestApp()
     {
         _connection.Open();
@@ -29,9 +32,11 @@ public sealed class TestApp : IAsyncDisposable
             options.UseSqlite(_connection, o => o.MigrationsAssembly(typeof(SqliteDatabase).Assembly.GetName().Name)));
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         services.AddDeployerCore();
+        services.Configure<FileAreaOptions>(o => o.Root = Files);
         services.AddSingleton<ISourceProvider>(Source);
         services.AddSingleton<IHostingProvider, FakeHosting>();
         services.AddSingleton<IDeploymentProvider>(Target);
+        services.AddSingleton<IExportProvider, FakeExport>();
         services.AddSingleton<ICredentialType, FakeCredentialType>();
         _services = services.BuildServiceProvider();
 
@@ -85,7 +90,7 @@ public sealed class TestApp : IAsyncDisposable
         return await Execute(runId);
     }
 
-    private async Task<RunDto> Execute(Guid runId)
+    public async Task<RunDto> Execute(Guid runId)
     {
         await Use<RunExecutor, bool>(async e =>
         {
@@ -99,5 +104,6 @@ public sealed class TestApp : IAsyncDisposable
     {
         await _services.DisposeAsync();
         await _connection.DisposeAsync();
+        try { Directory.Delete(Files, recursive: true); } catch (IOException) { }
     }
 }

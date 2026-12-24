@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Deployer.Abstractions;
+using Deployer.Core.Engine;
 using Deployer.Data;
 using Deployer.Shared;
 using Microsoft.EntityFrameworkCore;
@@ -160,6 +161,7 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
     {
         project.Name = dto.Name.Trim();
         project.Description = Blank(dto.Description);
+        project.Notes = Blank(dto.Notes);
         project.SourceProviderKey = dto.SourceProviderKey;
         project.SourceConfigJson = CoreJson.Write(Clean(dto.SourceConfig, registry.RequireSource(dto.SourceProviderKey).Descriptor.Fields));
         project.SourceCredentialId = dto.SourceCredentialId;
@@ -203,7 +205,9 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
             }
             entity.Name = item.Name.Trim();
             entity.Description = Blank(item.Description);
+            entity.Notes = Blank(item.Notes);
             entity.SortOrder = order;
+            SetSchedule(entity, item.Schedule);
             entity.StepsJson = CoreJson.Write(item.Steps.Select(s => new StepDto
             {
                 Name = s.Name.Trim(),
@@ -213,11 +217,30 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
         }
     }
 
+    /// <summary>Stores the schedule; the next start is worked out again only when the schedule changed.</summary>
+    private static void SetSchedule(Operation entity, ScheduleDto? schedule)
+    {
+        if (schedule is not null) schedule.NextRunAt = null;
+        var json = schedule is null ? null : CoreJson.Write(schedule);
+        if (json == entity.ScheduleJson && (entity.NextRunAt is not null || schedule is not { Enabled: true })) return;
+        entity.ScheduleJson = json;
+        entity.NextRunAt = schedule is { Enabled: true } ? ScheduleTimes.Next(schedule, DateTime.UtcNow, TimeZoneInfo.Local) : null;
+    }
+
+    private static ScheduleDto? ReadSchedule(Operation operation)
+    {
+        if (operation.ScheduleJson is null) return null;
+        var schedule = CoreJson.Read<ScheduleDto>(operation.ScheduleJson);
+        schedule.NextRunAt = operation.NextRunAt;
+        return schedule;
+    }
+
     private ProjectDto ToDto(Project project) => new()
     {
         Id = project.Id,
         Name = project.Name,
         Description = project.Description,
+        Notes = project.Notes,
         SourceProviderKey = project.SourceProviderKey,
         SourceConfig = CoreJson.ReadConfig(project.SourceConfigJson),
         SourceCredentialId = project.SourceCredentialId,
@@ -228,7 +251,8 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
         })],
         Operations = [.. project.Operations.OrderBy(o => o.SortOrder).Select(o => new OperationDto
         {
-            Id = o.Id, Name = o.Name, Description = o.Description, Steps = CoreJson.Read<List<StepDto>>(o.StepsJson),
+            Id = o.Id, Name = o.Name, Description = o.Description, Notes = o.Notes, Steps = CoreJson.Read<List<StepDto>>(o.StepsJson),
+            Schedule = ReadSchedule(o),
         })],
     };
 
@@ -278,6 +302,7 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
             var where = string.IsNullOrWhiteSpace(operation.Name) ? "Operation" : $"Operation '{operation.Name}'";
             if (string.IsNullOrWhiteSpace(operation.Name)) errors.Add("Every operation needs a name.");
             if (operation.Steps.Count == 0) errors.Add($"{where} has no steps.");
+            if (operation.Schedule is { } schedule) errors.AddRange(ScheduleTimes.Problems(schedule).Select(p => $"{where}: {p}"));
 
             var earlier = new HashSet<string>();
             foreach (var (step, index) in operation.Steps.Select((s, i) => (s, i)))

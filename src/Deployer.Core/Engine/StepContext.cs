@@ -13,6 +13,7 @@ internal sealed class StepContext : IStepContext
     public required Action<string> Logger { get; init; }
     public required ISourceAccess Source { get; init; }
     public required IDeploymentAccess Deployments { get; init; }
+    public required IFileAccess Files { get; init; }
 
     public void Log(string message) => Logger(message);
 }
@@ -149,6 +150,24 @@ internal sealed class DeploymentAccess(
         record.Message = message;
         record.FinishedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    private IExportProvider Exporter(DeploymentEnvironment environment) =>
+        registry.FindExport(environment.TargetTypeKey)
+        ?? throw new StepFailedException($"'{environment.Name}' is not something that can be exported to a file.");
+
+    public string ExportExtension(Guid environmentId) => Exporter(Environment(environmentId)).FileExtension;
+
+    public async Task ExportAsync(Guid environmentId, string filePath, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        var connection = environment.HostingConnection
+                         ?? throw new StepFailedException($"Environment '{environment.Name}' has no hosting connection.");
+        var context = new DeploymentContext(
+            new ProviderContext(CoreJson.ReadConfig(connection.ConfigJson), await credentials.ResolveAsync(connection.CredentialId, ct)),
+            CoreJson.ReadConfig(environment.ConfigJson));
+        log($"Exporting '{environment.Name}' through '{connection.Name}'.");
+        await Exporter(environment).ExportAsync(context, filePath, log, ct);
     }
 
     public Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct)

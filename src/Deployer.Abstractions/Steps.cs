@@ -56,6 +56,21 @@ public interface IStepContext
     ISourceAccess Source { get; }
     /// <summary>The project's deployment environments, whichever providers they use.</summary>
     IDeploymentAccess Deployments { get; }
+    /// <summary>The server's file area: the only folder steps may read and write files in.</summary>
+    IFileAccess Files { get; }
+}
+
+/// <summary>
+/// The file area is one folder on the server ("Files:Root"). Steps name files by their path inside it, so an
+/// operation can never reach the rest of the server's disk.
+/// </summary>
+public interface IFileAccess
+{
+    /// <summary>The full path of a path inside the file area. Fails the step if it would lead outside.</summary>
+    string Resolve(string path);
+
+    /// <summary>What a step returns for a file: its path inside the file area, name, size and time.</summary>
+    JsonNode Describe(string fullPath);
 }
 
 /// <summary>The step's configured values, with <c>${step.path}</c> references to earlier outputs resolved.</summary>
@@ -71,6 +86,8 @@ public interface IStepConfig
     /// <summary>The referenced value as a <see cref="SourceItem"/>; fails clearly when it is not one.</summary>
     SourceItem RequireItem(string key);
     Guid RequireEnvironment(string key);
+    /// <summary>A path inside the file area: typed, or the result of a step that produced a file.</summary>
+    string RequireFile(string key);
 }
 
 public interface ISourceAccess
@@ -97,6 +114,10 @@ public interface IDeploymentAccess
     /// <summary>Downloads the artifact, deploys it and records the result. Throws <see cref="StepFailedException"/> on failure.</summary>
     Task DeployAsync(DeployRequest request, CancellationToken ct);
     /// <summary>True when this item has been deployed successfully to the environment before.</summary>
+    /// <summary>The ending of the file an export of this environment is; fails the step if it cannot be exported.</summary>
+    string ExportExtension(Guid environmentId);
+    /// <summary>Saves the environment's content to a file (a full path that does not exist yet).</summary>
+    Task ExportAsync(Guid environmentId, string filePath, CancellationToken ct);
     Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct);
     /// <summary>Items successfully deployed to the environment, most recent first, each once.</summary>
     Task<IReadOnlyList<SourceItem>> ListDeployedAsync(Guid environmentId, int limit, CancellationToken ct);

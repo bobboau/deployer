@@ -247,8 +247,17 @@ namespace Deployer.Data.MySql.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
 
+                    b.Property<DateTime?>("NextRunAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("longtext");
+
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("char(36)");
+
+                    b.Property<string>("ScheduleJson")
+                        .HasColumnType("longtext");
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("int");
@@ -258,6 +267,8 @@ namespace Deployer.Data.MySql.Migrations
                         .HasColumnType("longtext");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("NextRunAt");
 
                     b.HasIndex("ProjectId");
 
@@ -338,6 +349,9 @@ namespace Deployer.Data.MySql.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("longtext");
 
                     b.Property<string>("SourceConfigJson")
                         .IsRequired()

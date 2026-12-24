@@ -160,12 +160,47 @@ stored as JSON on the `Operation` row.
 | `deploy.artifact` | Download an item's artifact and deploy it to an environment |
 | `deploy.require-deployed` | Fail unless the item was already deployed successfully to an environment |
 | `deploy.list-deployed` | List the items successfully deployed to an environment |
+| `data.export` | Save the content of an environment to a file (a database to a backup file), if its target type can be exported |
+| `file.copy` / `file.move` | Copy, or move/rename, a file; the destination name can hold `{date}`, `{month}`, `{name}`, `{ext}`… |
+| `file.compress` | Replace a file with a zip of it, unless it is compressed already |
+| `file.newest` | The most recently written file of a folder that matches a pattern |
+| `file.keep-newest` | Delete all but the newest N matching files of a folder |
 
 "Environment B only after environment A" is composition, not a feature: put `deploy.require-deployed (A)`
 before `deploy.artifact (B)`, or populate B's dropdown from `deploy.list-deployed (A)`.
 
 Built-in steps are written against `Deployer.Abstractions` only (`IStepContext`), exactly as a step shipped
 by a provider module would be. Keep them that way.
+
+File steps are deliberately small and know nothing of what the files are: "keep seven daily backups and
+twelve monthly ones" is two operations composed from them, not a backup feature. A step that produces a
+file returns `{path, name, size, modified}`, and any file field takes that result or a typed path.
+
+**The file area.** Every path a step uses is inside one folder on the server (`Files:Root`, default
+`files` in the working directory), resolved by `FileArea` (`IStepContext.Files`): no absolute paths, no
+`..`, no links. Whoever may edit an operation chooses those paths, so this is what keeps "can edit
+projects" from meaning "can read and overwrite the server's disk". A step, built-in or from a module, that
+touches the file system must go through `IStepContext.Files` and never open a path it was given directly.
+
+**Exports.** An environment is the project's place on a hosting connection; what can be done there
+depends on its target type. A target type may also implement `IExportProvider` (same key): then
+`data.export` can save it to a file. The step only names the destination; what the file is and how it is
+made belongs to the provider. A database is modelled this way (a server and login are a hosting
+connection, one database is an environment whose target type exports and refuses deployments), so it needed
+no new kind of record, form or endpoint.
+
+### Schedules
+
+An operation may have a schedule (`ScheduleDto`: daily, weekly or monthly at a time of day in the server's
+time zone, or every N minutes), saved with the project like its steps. `ScheduleWorker` wakes every 20
+seconds and `Scheduler` starts the operations whose `NextRunAt` has passed, through the same
+`RunService.StartAsync` everyone else uses (`StartedBy` = `schedule`). A schedule is only another way to
+start a run: no step or engine code knows about it.
+
+- A scheduled start is skipped while an earlier run of the same operation is unfinished (including one
+  waiting for an answer), so runs never pile up.
+- A start missed while the server was down happens once when it is back; the next is counted from then.
+- Like the run queue, this assumes one server process.
 
 ### The engine
 

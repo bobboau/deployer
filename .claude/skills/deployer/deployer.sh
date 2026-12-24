@@ -11,7 +11,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-env_file="$root/.claude/deployer.env"
+# DEPLOYER_SERVER=odin uses .claude/deployer-odin.env instead: one settings file per server.
+env_file="$root/.claude/deployer${DEPLOYER_SERVER:+-$DEPLOYER_SERVER}.env"
 pid_file="$root/.claude/deployer-server.pid"
 log_file="$root/.claude/deployer-server.log"
 server_dir="$root/src/Deployer.Server"
@@ -35,8 +36,11 @@ case "${1:-}" in
       exit 1
     fi
     (cd "$server_dir" && dotnet build -v quiet -nologo >/dev/null)
-    (cd "$server_dir" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet bin/Debug/net10.0/Deployer.Server.dll \
-        --urls http://localhost:5276 >"$log_file" 2>&1 & echo $! >"$pid_file")
+    # "cd || exit" and not "cd && … &": the latter backgrounds a wrapper shell, whose pid is then the one
+    # saved (so "stop" leaves the server running) and which keeps the caller's output pipe open.
+    (cd "$server_dir" || exit 1
+     ASPNETCORE_ENVIRONMENT=Development nohup dotnet bin/Debug/net10.0/Deployer.Server.dll \
+        --urls http://localhost:5276 >"$log_file" 2>&1 </dev/null & echo $! >"$pid_file")
     for _ in $(seq 1 40); do
       if curl -fsS -o /dev/null http://localhost:5276/ 2>/dev/null; then echo "Started at http://localhost:5276 (log: $log_file)"; exit 0; fi
       running || break

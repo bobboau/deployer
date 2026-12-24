@@ -23,6 +23,7 @@ public class Project
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
     public string? Description { get; set; }
+    public string? Notes { get; set; }
     public string SourceProviderKey { get; set; } = "";
     public string SourceConfigJson { get; set; } = "{}";
     public Guid? SourceCredentialId { get; set; }
@@ -71,9 +72,16 @@ public class Operation
     public Guid ProjectId { get; set; }
     public string Name { get; set; } = "";
     public string? Description { get; set; }
+    public string? Notes { get; set; }
     /// <summary>The ordered steps, as a JSON array of <see cref="StepDto"/>.</summary>
     public string StepsJson { get; set; } = "[]";
     public int SortOrder { get; set; }
+
+    /// <summary>The operation's schedule (a ScheduleDto) as JSON; null when it only starts by hand.</summary>
+    public string? ScheduleJson { get; set; }
+
+    /// <summary>When the schedule starts it next (UTC); null when there is no enabled schedule.</summary>
+    public DateTime? NextRunAt { get; set; }
 }
 
 public class OperationRun

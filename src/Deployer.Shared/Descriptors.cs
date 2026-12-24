@@ -114,4 +114,7 @@ public sealed record CatalogDto
     public IReadOnlyList<TargetTypeDescriptor> TargetTypes { get; init; } = [];
     public IReadOnlyList<CredentialTypeDescriptor> CredentialTypes { get; init; } = [];
     public IReadOnlyList<StepTypeDescriptor> StepTypes { get; init; } = [];
+
+    /// <summary>The zone schedule times of day are in, as the server names it (for example America/Chicago).</summary>
+    public string ServerTimeZone { get; init; } = "";
 }

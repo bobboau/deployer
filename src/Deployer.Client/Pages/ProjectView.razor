@@ -21,6 +21,7 @@
         {
             <p class="muted">@_project.Description</p>
         }
+        <div class="notes"><MarkdownText Text="@_project.Notes" /></div>
     </div>
     @if (Session.Can(ApiScopes.ProjectsWrite))
     {
@@ -81,11 +82,29 @@ else
     </div>
     @if (_selected is not null)
     {
+        @if (_selected.Schedule is { Enabled: true } schedule)
+        {
+            <p class="hint">
+                Runs on a schedule: @Describe(schedule).
+                @if (schedule.NextRunAt is { } next)
+                {
+                    <span>Next: @next.ToLocalTime().ToString("ddd d MMM, HH:mm") (your time).</span>
+                }
+            </p>
+        }
         <OperationRunner @key="_selected.Id" Operation="_selected" RunFinished="LoadStatus" />
     }
 }
 
 @code {
+    private static string Describe(ScheduleDto schedule) => schedule.Kind switch
+    {
+        ScheduleKind.Interval => $"every {schedule.EveryMinutes} minutes",
+        ScheduleKind.Weekly => $"every {schedule.DayOfWeek} at {schedule.Time} server time",
+        ScheduleKind.Monthly => $"on day {schedule.DayOfMonth} of every month at {schedule.Time} server time",
+        _ => $"every day at {schedule.Time} server time",
+    };
+
     [Parameter] public Guid Id { get; set; }
 
     private ProjectDto? _project;

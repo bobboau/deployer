@@ -1,0 +1,82 @@
+@* When an operation starts by itself. Part of the operation editor; saved with the project. *@
+@inject Api Api
+
+<div class="field field-check">
+    <input id="@IdPrefix-on" type="checkbox" checked="@(Operation.Schedule is { Enabled: true })" @onchange="Toggle" />
+    <label for="@IdPrefix-on">Run on a schedule</label>
+</div>
+@if (Operation.Schedule is { Enabled: true } schedule)
+{
+    <div class="schedule-edit">
+        <div class="field">
+            <label for="@IdPrefix-kind">How often</label>
+            <select id="@IdPrefix-kind" @bind="schedule.Kind">
+                <option value="@ScheduleKind.Daily">Every day</option>
+                <option value="@ScheduleKind.Weekly">Every week</option>
+                <option value="@ScheduleKind.Monthly">Every month</option>
+                <option value="@ScheduleKind.Interval">Every so many minutes</option>
+            </select>
+        </div>
+        @if (schedule.Kind == ScheduleKind.Interval)
+        {
+            <div class="field">
+                <label for="@IdPrefix-every">Minutes between runs</label>
+                <input id="@IdPrefix-every" type="number" min="1" @bind="schedule.EveryMinutes" />
+            </div>
+        }
+        else
+        {
+            @if (schedule.Kind == ScheduleKind.Weekly)
+            {
+                <div class="field">
+                    <label for="@IdPrefix-weekday">Day</label>
+                    <select id="@IdPrefix-weekday" @bind="schedule.DayOfWeek">
+                        @foreach (var day in Enum.GetValues<DayOfWeek>())
+                        {
+                            <option value="@day">@day</option>
+                        }
+                    </select>
+                </div>
+            }
+            @if (schedule.Kind == ScheduleKind.Monthly)
+            {
+                <div class="field">
+                    <label for="@IdPrefix-day">Day of the month</label>
+                    <input id="@IdPrefix-day" type="number" min="1" max="31" @bind="schedule.DayOfMonth" />
+                </div>
+            }
+            <div class="field">
+                <label for="@IdPrefix-time">Time</label>
+                <input id="@IdPrefix-time" type="time" value="@schedule.Time" @onchange="e => schedule.Time = e.Value?.ToString() ?? string.Empty" />
+            </div>
+        }
+    </div>
+    <p class="hint">
+        @if (schedule.Kind != ScheduleKind.Interval)
+        {
+            <span>The time is the server's (@_zone). </span>
+        }
+        @if (schedule.Kind == ScheduleKind.Monthly && schedule.DayOfMonth > 28)
+        {
+            <span>A shorter month uses its last day. </span>
+        }
+        Nobody is there to answer when a schedule starts an operation: a step that asks a question makes the
+        run wait until someone answers it, and the schedule does not start another run meanwhile.
+    </p>
+}
+
+@code {
+    [Parameter, EditorRequired] public OperationDto Operation { get; set; } = default!;
+    [Parameter, EditorRequired] public string IdPrefix { get; set; } = "";
+
+    private string _zone = "";
+
+    protected override async Task OnInitializedAsync() => _zone = (await Api.CatalogAsync()).ServerTimeZone;
+
+    private void Toggle(ChangeEventArgs e)
+    {
+        var on = e.Value is true;
+        Operation.Schedule ??= new ScheduleDto();
+        Operation.Schedule.Enabled = on;
+    }
+}

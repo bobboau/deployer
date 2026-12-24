@@ -17,6 +17,7 @@ public sealed class RunExecutor(
     ProviderRegistry registry,
     CredentialService credentials,
     EnvironmentLocks locks,
+    FileArea files,
     RunLog runLog,
     RunCancellation cancellation,
     ILogger<RunExecutor> logger)
@@ -60,6 +61,7 @@ public sealed class RunExecutor(
                     Logger = Log,
                     Source = source,
                     Deployments = new DeploymentAccess(runId, project, source, registry, credentials, locks, db, Log),
+                    Files = files,
                 };
 
                 var result = await step.ExecuteAsync(context, ct);

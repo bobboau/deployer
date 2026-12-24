@@ -1,5 +1,6 @@
 using Deployer.Providers.Azure;
 using Deployer.Providers.GitHub;
+using Deployer.Providers.SqlServer;
 
 namespace Deployer.Server;
 
@@ -12,5 +13,6 @@ public static class ProviderModules
 {
     public static IServiceCollection AddProviderModules(this IServiceCollection services) => services
         .AddGitHubProvider()
-        .AddAzureProviders();
+        .AddAzureProviders()
+        .AddSqlServerProviders();
 }

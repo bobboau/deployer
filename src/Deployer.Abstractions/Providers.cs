@@ -95,6 +95,23 @@ public sealed record DeploymentContext(ProviderContext Connection, IReadOnlyDict
 /// per service it offers). It declares only the settings that differ per environment; account details and
 /// sign-in come from the hosting connection. Implemented in the hosting provider's project.
 /// </summary>
+/// <summary>
+/// Optional second half of a target type: its content can be saved to a file (a database to a backup file,
+/// for example). Registered beside the <see cref="IDeploymentProvider"/> with the same key. What kind of file
+/// it is, and how it is made, is the provider's business; the "Export to file" step only names where it goes.
+/// </summary>
+public interface IExportProvider
+{
+    /// <summary>The key of the target type this exports.</summary>
+    string TargetTypeKey { get; }
+
+    /// <summary>The ending of the files it writes, with the dot (".bacpac").</summary>
+    string FileExtension { get; }
+
+    /// <summary>Writes the export to <paramref name="filePath"/>, a file that does not exist yet.</summary>
+    Task ExportAsync(DeploymentContext context, string filePath, Action<string> log, CancellationToken ct);
+}
+
 public interface IDeploymentProvider
 {
     TargetTypeDescriptor Descriptor { get; }

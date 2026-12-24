@@ -1,0 +1,53 @@
+@* Shows text written in Markdown. Raw HTML in the text is shown as text, never run, and links can only be
+   web or mail addresses: notes are written by one user and read by others. *@
+@using Markdig
+@using Markdig.Renderers.Html
+@using Markdig.Syntax
+@using Markdig.Syntax.Inlines
+
+@if (!string.IsNullOrWhiteSpace(Text))
+{
+    <div class="markdown">@((MarkupString)Render(Text))</div>
+}
+
+@code {
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+        .DisableHtml().UsePipeTables().UseTaskLists().UseAutoLinks().UseEmphasisExtras().Build();
+
+    private static readonly string[] SafeSchemes = ["http://", "https://", "mailto:"];
+
+    [Parameter] public string? Text { get; set; }
+
+    private static string Render(string text)
+    {
+        var document = Markdown.Parse(text, Pipeline);
+        foreach (var link in document.Descendants<LinkInline>().ToList())
+        {
+            var url = link.Url?.Trim() ?? "";
+            if (!SafeSchemes.Any(s => url.StartsWith(s, StringComparison.OrdinalIgnoreCase)))
+            {
+                link.Url = "";
+                link.GetDynamicUrl = null;
+            }
+            else if (!link.IsImage)
+            {
+                // Links leave the application, so they open beside it.
+                link.GetAttributes().AddProperty("target", "_blank");
+                link.GetAttributes().AddProperty("rel", "noopener noreferrer");
+            }
+        }
+        // <scheme:...> is a link too, whatever the scheme: keep the safe ones, show the others as text.
+        foreach (var link in document.Descendants<AutolinkInline>().ToList())
+        {
+            if (!link.IsEmail && !SafeSchemes.Any(s => link.Url.StartsWith(s, StringComparison.OrdinalIgnoreCase)))
+            {
+                link.InsertBefore(new LiteralInline(link.Url));
+                link.Remove();
+                continue;
+            }
+            link.GetAttributes().AddProperty("target", "_blank");
+            link.GetAttributes().AddProperty("rel", "noopener noreferrer");
+        }
+        return document.ToHtml(Pipeline);
+    }
+}

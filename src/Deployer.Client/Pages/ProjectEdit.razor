@@ -33,6 +33,11 @@
         <label for="project-description">Description</label>
         <input id="project-description" type="text" @bind="_project.Description" />
     </div>
+    <div class="field">
+        <label for="project-notes">Notes</label>
+        <MarkdownEditor Id="project-notes" @bind-Value="_project.Notes" Rows="6" />
+        <small>Anything worth knowing about this project: what to check after a deployment, who to ask, why something is set up the way it is. Shown on the project's page.</small>
+    </div>
 </section>
 
 <section class="card">
@@ -168,6 +173,12 @@
                 <label for="@opPrefix-description">Description</label>
                 <input id="@opPrefix-description" type="text" @bind="operation.Description" />
             </div>
+            <div class="field">
+                <label for="@opPrefix-notes">Notes</label>
+                <MarkdownEditor Id="@($"{opPrefix}-notes")" @bind-Value="operation.Notes" Rows="4" />
+                <small>Shown to whoever runs this operation.</small>
+            </div>
+            <ScheduleEditor Operation="operation" IdPrefix="@($"{opPrefix}-schedule")" />
 
             <ol class="steps-edit">
                 @for (var i = 0; i < operation.Steps.Count; i++)

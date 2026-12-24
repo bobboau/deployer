@@ -20,6 +20,9 @@ public sealed class ProjectDto
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
     public string? Description { get; set; }
+
+    /// <summary>Free text for the people who look after this: why it exists, what to check, who to ask. Written in Markdown, any length.</summary>
+    public string? Notes { get; set; }
     public string SourceProviderKey { get; set; } = "";
     public Dictionary<string, string?> SourceConfig { get; set; } = [];
     public Guid? SourceCredentialId { get; set; }
@@ -66,7 +69,50 @@ public sealed class OperationDto
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
     public string? Description { get; set; }
+
+    /// <summary>Free text for the people who look after this: why it exists, what to check, who to ask. Written in Markdown, any length.</summary>
+    public string? Notes { get; set; }
     public List<StepDto> Steps { get; set; } = [];
+
+    /// <summary>When the operation starts by itself. Null: only when someone starts it.</summary>
+    public ScheduleDto? Schedule { get; set; }
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<ScheduleKind>))]
+public enum ScheduleKind
+{
+    /// <summary>Every so many minutes.</summary>
+    Interval,
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+/// <summary>
+/// When an operation starts by itself. Times of day are in the server's time zone
+/// (<see cref="CatalogDto.ServerTimeZone"/>). A scheduled start is skipped while an earlier run of the same
+/// operation has not finished, and a start missed while the server was down happens once when it is back.
+/// </summary>
+public sealed class ScheduleDto
+{
+    public bool Enabled { get; set; } = true;
+    public ScheduleKind Kind { get; set; } = ScheduleKind.Daily;
+
+    /// <summary>For <see cref="ScheduleKind.Interval"/>.</summary>
+    public int EveryMinutes { get; set; } = 60;
+
+    /// <summary>Time of day as HH:mm, for every kind but Interval.</summary>
+    public string Time { get; set; } = "02:00";
+
+    /// <summary>For <see cref="ScheduleKind.Weekly"/>.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<DayOfWeek>))]
+    public DayOfWeek DayOfWeek { get; set; } = DayOfWeek.Monday;
+
+    /// <summary>For <see cref="ScheduleKind.Monthly"/>: 1 to 31; a month that is shorter uses its last day.</summary>
+    public int DayOfMonth { get; set; } = 1;
+
+    /// <summary>Set by the server (UTC); ignored when saving.</summary>
+    public DateTime? NextRunAt { get; set; }
 }
 
 public sealed class StepDto

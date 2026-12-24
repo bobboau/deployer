@@ -34,6 +34,14 @@ internal sealed class StepConfig(IReadOnlyDictionary<string, string?> raw, JsonO
             $"'{key}' ({raw.GetValueOrDefault(key)}) must refer to a single release, build or tag, such as the output of a selection step.");
     }
 
+    public string RequireFile(string key)
+    {
+        var path = GetValue(key) is JsonObject file && file["path"] is JsonValue value ? value.ToString() : GetString(key);
+        return string.IsNullOrWhiteSpace(path)
+            ? throw new StepFailedException($"'{key}' does not name a file.")
+            : path.Trim();
+    }
+
     public Guid RequireEnvironment(string key) =>
         Guid.TryParse(GetString(key), out var id) ? id : throw new StepFailedException($"'{key}' does not name an environment.");
 }

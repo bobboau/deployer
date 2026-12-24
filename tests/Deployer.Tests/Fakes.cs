@@ -133,3 +133,21 @@ public sealed class FakeTarget : IDeploymentProvider
             new($"{context.Get("region")}-1", $"First app of {context.Connection.Get("account")}", context.Get("region")),
         ]);
 }
+
+/// <summary>Makes the fake target exportable: the export is a small text file naming the target.</summary>
+public sealed class FakeExport : IExportProvider
+{
+    public string TargetTypeKey => "fake-target";
+    public string FileExtension => ".dump";
+
+    public Task ExportAsync(DeploymentContext context, string filePath, Action<string> log, CancellationToken ct)
+    {
+        if (context.Get("target") == "broken")
+        {
+            File.WriteAllText(filePath, "half");
+            throw new ProviderException("The export broke half way.");
+        }
+        File.WriteAllText(filePath, $"export of {context.Get("target")} for {context.Connection.Get("account")}");
+        return Task.CompletedTask;
+    }
+}

@@ -77,6 +77,7 @@ public class DeployerDbContext(DbContextOptions<DeployerDbContext> options)
         {
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.Name).HasMaxLength(name);
+            e.HasIndex(x => x.NextRunAt);
         });
 
         model.Entity<OperationRun>(e =>

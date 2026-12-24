@@ -481,13 +481,15 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 
-# Local development database and secrets
+# Local development database, file area and secrets
 *.db
+src/Deployer.Server/files/
 *.db-shm
 *.db-wal
 appsettings.Local.json
 
 # Local skill state: server address, access token, server log
 .claude/deployer.env
+.claude/deployer-*.env
 .claude/deployer-server.*
 .claude/settings.local.json
