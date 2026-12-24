@@ -158,16 +158,53 @@ internal sealed class DeploymentAccess(
 
     public string ExportExtension(Guid environmentId) => Exporter(Environment(environmentId)).FileExtension;
 
+    private readonly Dictionary<Guid, DeploymentContext> _contexts = [];
+    private readonly SemaphoreSlim _contextGate = new(1, 1);
+
+    /// <summary>
+    /// The environment's settings and sign-in, read once per step: a step may ask for many files at the
+    /// same time, and the database connection behind the credentials serves one caller at a time.
+    /// </summary>
+    private async Task<DeploymentContext> ContextAsync(DeploymentEnvironment environment, CancellationToken ct)
+    {
+        await _contextGate.WaitAsync(ct);
+        try
+        {
+            if (_contexts.TryGetValue(environment.Id, out var known)) return known;
+            var connection = environment.HostingConnection
+                             ?? throw new StepFailedException($"Environment '{environment.Name}' has no hosting connection.");
+            return _contexts[environment.Id] = new DeploymentContext(
+                new ProviderContext(CoreJson.ReadConfig(connection.ConfigJson), await credentials.ResolveAsync(connection.CredentialId, ct)),
+                CoreJson.ReadConfig(environment.ConfigJson));
+        }
+        finally
+        {
+            _contextGate.Release();
+        }
+    }
+
     public async Task ExportAsync(Guid environmentId, string filePath, CancellationToken ct)
     {
         var environment = Environment(environmentId);
-        var connection = environment.HostingConnection
-                         ?? throw new StepFailedException($"Environment '{environment.Name}' has no hosting connection.");
-        var context = new DeploymentContext(
-            new ProviderContext(CoreJson.ReadConfig(connection.ConfigJson), await credentials.ResolveAsync(connection.CredentialId, ct)),
-            CoreJson.ReadConfig(environment.ConfigJson));
-        log($"Exporting '{environment.Name}' through '{connection.Name}'.");
+        var context = await ContextAsync(environment, ct);
+        log($"Exporting '{environment.Name}' through '{environment.HostingConnection!.Name}'.");
         await Exporter(environment).ExportAsync(context, filePath, log, ct);
+    }
+
+    private IFileSourceProvider FileSource(DeploymentEnvironment environment) =>
+        registry.FindFileSource(environment.TargetTypeKey)
+        ?? throw new StepFailedException($"'{environment.Name}' is not something files can be downloaded from.");
+
+    public async Task<IReadOnlyList<RemoteFile>> ListFilesAsync(Guid environmentId, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        return await FileSource(environment).ListFilesAsync(await ContextAsync(environment, ct), log, ct);
+    }
+
+    public async Task<Stream> OpenFileAsync(Guid environmentId, RemoteFile file, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        return await FileSource(environment).OpenFileAsync(await ContextAsync(environment, ct), file, ct);
     }
 
     public Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct)

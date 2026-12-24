@@ -43,6 +43,7 @@ public static class CoreServices
         services.AddSingleton<IOperationStep, RequireDeployedStep>();
         services.AddSingleton<IOperationStep, ListDeployedStep>();
         services.AddSingleton<IOperationStep, ExportToFileStep>();
+        services.AddSingleton<IOperationStep, DownloadNewFilesStep>();
         services.AddSingleton<IOperationStep, CopyFileStep>();
         services.AddSingleton<IOperationStep, MoveFileStep>();
         services.AddSingleton<IOperationStep, CompressFileStep>();

@@ -112,6 +112,24 @@ public interface IExportProvider
     Task ExportAsync(DeploymentContext context, string filePath, Action<string> log, CancellationToken ct);
 }
 
+/// <summary>A file held by an environment: its path there (folders separated by /), size and time.</summary>
+public sealed record RemoteFile(string Path, long Size, DateTime? ModifiedUtc);
+
+/// <summary>
+/// Optional second half of a target type: it holds files that can be listed and downloaded (a storage
+/// account, for example). Registered beside the <see cref="IDeploymentProvider"/> with the same key. Which
+/// files to fetch and where to put them is the step's business, not the provider's.
+/// </summary>
+public interface IFileSourceProvider
+{
+    /// <summary>The key of the target type whose files these are.</summary>
+    string TargetTypeKey { get; }
+
+    Task<IReadOnlyList<RemoteFile>> ListFilesAsync(DeploymentContext context, Action<string> log, CancellationToken ct);
+
+    Task<Stream> OpenFileAsync(DeploymentContext context, RemoteFile file, CancellationToken ct);
+}
+
 public interface IDeploymentProvider
 {
     TargetTypeDescriptor Descriptor { get; }

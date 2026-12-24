@@ -166,6 +166,8 @@ leave out of `environments` or `operations` is deleted.
   deploys makes it deploy unattended**: do it only when the user asked for exactly that.
 - `data.export` saves an environment to a file; it works for target types that can be exported (a
   database, for example) and fails with a clear message for the others.
+- `data.download-new` mirrors the files an environment holds (a storage account, for example) into a
+  folder of the file area: only new and changed files are fetched, nothing is deleted.
 - File steps (`file.*`) work only inside the server's file area; write paths relative to it
   (`backups/site/daily`), never absolute. `file.keep-newest` deletes files.
 - Validation errors come back as a 400 with a precise message per problem; fix and resend.

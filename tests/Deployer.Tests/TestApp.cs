@@ -19,6 +19,7 @@ public sealed class TestApp : IAsyncDisposable
 
     public FakeSource Source { get; } = new();
     public FakeTarget Target { get; } = new();
+    public FakeFiles RemoteFiles { get; } = new();
 
     /// <summary>This test's file area: a folder of its own, removed afterwards.</summary>
     public string Files { get; } = Directory.CreateTempSubdirectory("deployer-test-files-").FullName;
@@ -37,6 +38,7 @@ public sealed class TestApp : IAsyncDisposable
         services.AddSingleton<IHostingProvider, FakeHosting>();
         services.AddSingleton<IDeploymentProvider>(Target);
         services.AddSingleton<IExportProvider, FakeExport>();
+        services.AddSingleton<IFileSourceProvider>(RemoteFiles);
         services.AddSingleton<ICredentialType, FakeCredentialType>();
         _services = services.BuildServiceProvider();
 

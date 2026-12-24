@@ -118,6 +118,9 @@ public interface IDeploymentAccess
     string ExportExtension(Guid environmentId);
     /// <summary>Saves the environment's content to a file (a full path that does not exist yet).</summary>
     Task ExportAsync(Guid environmentId, string filePath, CancellationToken ct);
+    /// <summary>The files an environment holds; fails the step if it is not a kind that holds files.</summary>
+    Task<IReadOnlyList<RemoteFile>> ListFilesAsync(Guid environmentId, CancellationToken ct);
+    Task<Stream> OpenFileAsync(Guid environmentId, RemoteFile file, CancellationToken ct);
     Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct);
     /// <summary>Items successfully deployed to the environment, most recent first, each once.</summary>
     Task<IReadOnlyList<SourceItem>> ListDeployedAsync(Guid environmentId, int limit, CancellationToken ct);

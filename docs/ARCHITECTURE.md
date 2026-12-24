@@ -161,6 +161,7 @@ stored as JSON on the `Operation` row.
 | `deploy.require-deployed` | Fail unless the item was already deployed successfully to an environment |
 | `deploy.list-deployed` | List the items successfully deployed to an environment |
 | `data.export` | Save the content of an environment to a file (a database to a backup file), if its target type can be exported |
+| `data.download-new` | Copy the files an environment holds (a storage account) into a folder, skipping those already there unchanged; never deletes |
 | `file.copy` / `file.move` | Copy, or move/rename, a file; the destination name can hold `{date}`, `{month}`, `{name}`, `{ext}`… |
 | `file.compress` | Replace a file with a zip of it, unless it is compressed already |
 | `file.newest` | The most recently written file of a folder that matches a pattern |
@@ -187,7 +188,8 @@ depends on its target type. A target type may also implement `IExportProvider` (
 `data.export` can save it to a file. The step only names the destination; what the file is and how it is
 made belongs to the provider. A database is modelled this way (a server and login are a hosting
 connection, one database is an environment whose target type exports and refuses deployments), so it needed
-no new kind of record, form or endpoint.
+no new kind of record, form or endpoint. `IFileSourceProvider` is the same idea for target types that hold
+files: the provider lists and opens them, and `data.download-new` decides which to fetch and where they go.
 
 ### Schedules
 

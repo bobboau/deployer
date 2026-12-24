@@ -206,4 +206,44 @@ public class ScheduleAndFileTests
         Assert.Contains("broke half way", failed.Error);
         Assert.Empty(Directory.GetFiles(Path.Combine(app.Files, "incoming")));
     }
+
+    [Fact]
+    public async Task Only_new_and_changed_files_are_downloaded_and_none_is_ever_removed()
+    {
+        await using var app = new TestApp();
+        var connection = await app.AddHostingConnection();
+        var storage = Guid.NewGuid();
+        var day = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+        app.RemoteFiles.Files["avatars/a.png"] = ("aaa", day);
+        app.RemoteFiles.Files["avatars/deep/b.png"] = ("bbbb", day);
+        app.RemoteFiles.Files["../escape.txt"] = ("no", day);
+
+        var project = Project(new OperationDto { Id = Guid.NewGuid(), Name = "Mirror", Steps =
+        [
+            new() { Name = "fetch", TypeKey = "data.download-new", Config = new() { ["environment"] = storage.ToString(), ["folder"] = "mirror" } },
+        ] });
+        project.Environments = [new() { Id = storage, Name = "Storage", HostingConnectionId = connection.Id, TargetTypeKey = "fake-target", Config = new() { ["target"] = "s" } }];
+        var saved = await Save(app, project);
+
+        var first = await app.Start(saved.Operations[0].Id);
+        Assert.True(first.Status == RunStatus.Succeeded, first.Error);
+        Assert.Equal(["avatars/a.png", "avatars/deep/b.png"], app.RemoteFiles.Opened.Order());
+        Assert.Equal("bbbb", File.ReadAllText(Path.Combine(app.Files, "mirror/avatars/deep/b.png")));
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(app.Files)!, "escape.txt")));
+
+        // Nothing changed: nothing is fetched again.
+        app.RemoteFiles.Opened.Clear();
+        await app.Start(saved.Operations[0].Id);
+        Assert.Empty(app.RemoteFiles.Opened);
+
+        // One changed, one new, one removed at the source: the first two are fetched, the third is kept.
+        app.RemoteFiles.Files["avatars/a.png"] = ("AAA", day.AddDays(1));
+        app.RemoteFiles.Files["new.txt"] = ("n", day);
+        app.RemoteFiles.Files.Remove("avatars/deep/b.png");
+        var third = await app.Start(saved.Operations[0].Id);
+        Assert.Equal(["avatars/a.png", "new.txt"], app.RemoteFiles.Opened.Order());
+        Assert.Equal("AAA", File.ReadAllText(Path.Combine(app.Files, "mirror/avatars/a.png")));
+        Assert.True(File.Exists(Path.Combine(app.Files, "mirror/avatars/deep/b.png")));
+        Assert.StartsWith("Downloaded 2", third.Steps[0].Summary);
+    }
 }

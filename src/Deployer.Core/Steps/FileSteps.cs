@@ -309,3 +309,91 @@ public sealed class ExportToFileStep : IOperationStep
         return new StepResult.Completed(context.Files.Describe(destination), $"{path} ({size})");
     }
 }
+
+public sealed class DownloadNewFilesStep : IOperationStep
+{
+    public StepTypeDescriptor Descriptor { get; } = new()
+    {
+        Key = "data.download-new",
+        DisplayName = "Download new files",
+        Category = FileTools.Category,
+        Description = "Copies the files an environment holds (a storage account, for example) into a folder, "
+                      + "skipping those already there unchanged. Nothing is ever deleted from the folder, so it "
+                      + "also keeps files that were later removed at the source.",
+        Output = "What happened: ${name.count} and ${name.unchanged}, and ${name.downloaded} (the paths; the first 200 when there are more).",
+        Fields =
+        [
+            StepFields.Environment("Where the files are."),
+            FileTools.Folder("Where to put them; the source's own folders are kept below it."),
+        ],
+    };
+
+    private const int Parallelism = 8, LoggedFiles = 40, ListedFiles = 200;
+
+    public async Task<StepResult> ExecuteAsync(IStepContext context, CancellationToken ct)
+    {
+        var environment = context.Config.RequireEnvironment("environment");
+        var folder = context.Config.RequireString("folder").Replace('\\', '/').Trim().TrimEnd('/');
+        context.Files.Resolve(folder);
+
+        var files = await context.Deployments.ListFilesAsync(environment, ct);
+        var fetched = new System.Collections.Concurrent.ConcurrentBag<string>();
+        long bytes = 0;
+        int unchanged = 0, skipped = 0, logged = 0;
+
+        // Several at a time: a source with thousands of small files is otherwise mostly waiting.
+        await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = ct }, async (file, token) =>
+        {
+            string destination;
+            try
+            {
+                destination = context.Files.Resolve($"{folder}/{file.Path}");
+            }
+            catch (StepFailedException)
+            {
+                // A name that would land outside the folder (or is not a usable file name here) is left alone.
+                context.Log($"Skipped '{file.Path}': its name cannot be used as a path here.");
+                Interlocked.Increment(ref skipped);
+                return;
+            }
+
+            var existing = new FileInfo(destination);
+            if (existing.Exists && existing.Length == file.Size
+                && (file.ModifiedUtc is not { } modified || Math.Abs((existing.LastWriteTimeUtc - modified).TotalSeconds) < 2))
+            {
+                Interlocked.Increment(ref unchanged);
+                return;
+            }
+
+            // Its own temporary name, so two runs at once cannot write into each other's file.
+            var partial = $"{destination}.{Guid.NewGuid():N}.partial";
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            try
+            {
+                await using (var source = await context.Deployments.OpenFileAsync(environment, file, token))
+                await using (var target = File.Create(partial))
+                {
+                    await source.CopyToAsync(target, token);
+                }
+                if (file.ModifiedUtc is { } written) File.SetLastWriteTimeUtc(partial, written);
+                File.Move(partial, destination, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(partial); } catch (IOException) { }
+            }
+            Interlocked.Add(ref bytes, file.Size);
+            fetched.Add(file.Path);
+            // The first files by name, then totals: thousands of lines would bury everything else in the log.
+            var line = Interlocked.Increment(ref logged);
+            if (line <= LoggedFiles) context.Log($"{(existing.Exists ? "Updated" : "Downloaded")} '{file.Path}' ({FileTools.Size(file.Size)}).");
+            else if (line % 500 == 0) context.Log($"{line} files downloaded so far.");
+        });
+
+        var downloaded = new JsonArray([.. fetched.Order(StringComparer.Ordinal).Take(ListedFiles).Select(f => (JsonNode)f)]);
+        var summary = $"Downloaded {fetched.Count} ({FileTools.Size(bytes)}), already had {unchanged}" + (skipped > 0 ? $", skipped {skipped}" : "");
+        context.Log(summary + ".");
+        return new StepResult.Completed(
+            new JsonObject { ["downloaded"] = downloaded, ["count"] = fetched.Count, ["unchanged"] = unchanged, ["skipped"] = skipped }, summary);
+    }
+}

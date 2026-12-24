@@ -151,3 +151,20 @@ public sealed class FakeExport : IExportProvider
         return Task.CompletedTask;
     }
 }
+
+/// <summary>Makes the fake target hold files that can be downloaded.</summary>
+public sealed class FakeFiles : IFileSourceProvider
+{
+    public Dictionary<string, (string Contents, DateTime Modified)> Files { get; } = [];
+    public List<string> Opened { get; } = [];
+    public string TargetTypeKey => "fake-target";
+
+    public Task<IReadOnlyList<RemoteFile>> ListFilesAsync(DeploymentContext context, Action<string> log, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<RemoteFile>>([.. Files.Select(f => new RemoteFile(f.Key, f.Value.Contents.Length, f.Value.Modified))]);
+
+    public Task<Stream> OpenFileAsync(DeploymentContext context, RemoteFile file, CancellationToken ct)
+    {
+        lock (Opened) Opened.Add(file.Path);
+        return Task.FromResult<Stream>(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Files[file.Path].Contents)));
+    }
+}

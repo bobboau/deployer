@@ -13,6 +13,7 @@ public sealed class ProviderRegistry
     private readonly Dictionary<string, IHostingProvider> _hosting;
     private readonly Dictionary<string, IDeploymentProvider> _deployments;
     private readonly Dictionary<string, IExportProvider> _exports;
+    private readonly Dictionary<string, IFileSourceProvider> _fileSources;
     private readonly Dictionary<string, ICredentialType> _credentialTypes;
     private readonly Dictionary<string, IOperationStep> _steps;
 
@@ -21,6 +22,7 @@ public sealed class ProviderRegistry
         IEnumerable<IHostingProvider> hosting,
         IEnumerable<IDeploymentProvider> deployments,
         IEnumerable<IExportProvider> exports,
+        IEnumerable<IFileSourceProvider> fileSources,
         IEnumerable<ICredentialType> credentialTypes,
         IEnumerable<IOperationStep> steps)
     {
@@ -33,6 +35,9 @@ public sealed class ProviderRegistry
         _exports = Index(exports, x => x.TargetTypeKey, "export provider");
         foreach (var export in _exports.Keys.Where(k => !_deployments.ContainsKey(k)))
             throw new InvalidOperationException($"An export provider is registered for target type '{export}', which is not registered.");
+        _fileSources = Index(fileSources, x => x.TargetTypeKey, "file source provider");
+        foreach (var files in _fileSources.Keys.Where(k => !_deployments.ContainsKey(k)))
+            throw new InvalidOperationException($"A file source provider is registered for target type '{files}', which is not registered.");
         _credentialTypes = Index(credentialTypes, x => x.Descriptor.Key, "credential type");
         _steps = Index(steps, x => x.Descriptor.Key, "step type");
     }
@@ -41,6 +46,7 @@ public sealed class ProviderRegistry
     public IHostingProvider? FindHosting(string key) => _hosting.GetValueOrDefault(key);
     public IDeploymentProvider? FindDeployment(string key) => _deployments.GetValueOrDefault(key);
     public IExportProvider? FindExport(string key) => _exports.GetValueOrDefault(key);
+    public IFileSourceProvider? FindFileSource(string key) => _fileSources.GetValueOrDefault(key);
     public ICredentialType? FindCredentialType(string key) => _credentialTypes.GetValueOrDefault(key);
     public IOperationStep? FindStep(string key) => _steps.GetValueOrDefault(key);
 

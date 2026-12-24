@@ -21,6 +21,9 @@ public static class AzureModule
         services.AddSingleton<ICredentialType, AzureAmbientCredential>();
         services.AddSingleton<IHostingProvider, AzureHostingProvider>();
         services.AddSingleton<IDeploymentProvider, AzureAppServiceProvider>();
+        services.AddSingleton<AzureStorageProvider>();
+        services.AddSingleton<IDeploymentProvider>(s => s.GetRequiredService<AzureStorageProvider>());
+        services.AddSingleton<IFileSourceProvider>(s => s.GetRequiredService<AzureStorageProvider>());
         return services;
     }
 }
@@ -69,6 +72,8 @@ internal static class AzureAuthentication
 
     public const string ManagementScope = "https://management.azure.com/.default";
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, AccessToken> Tokens = new();
+
     public static async Task<string> GetTokenAsync(ResolvedCredential? credential, string scope, CancellationToken ct)
     {
         TokenCredential source = credential switch
@@ -86,9 +91,15 @@ internal static class AzureAuthentication
             _ => throw new ProviderException("The selected credential is not an Azure credential."),
         };
 
+        // One sign-in per identity and scope, not one per request: downloading many files asks many times.
+        var cacheKey = credential is null ? null : $"{credential.TypeKey}|{scope}|{string.Join('|', credential.Values.OrderBy(v => v.Key).Select(v => v.Value))}";
+        if (cacheKey is not null && Tokens.TryGetValue(cacheKey, out var cached) && cached.ExpiresOn > DateTimeOffset.UtcNow.AddMinutes(5))
+            return cached.Token;
         try
         {
-            return (await source.GetTokenAsync(new TokenRequestContext([scope]), ct)).Token;
+            var token = await source.GetTokenAsync(new TokenRequestContext([scope]), ct);
+            if (cacheKey is not null) Tokens[cacheKey] = token;
+            return token.Token;
         }
         catch (AuthenticationFailedException ex)
         {
