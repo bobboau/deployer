@@ -22,8 +22,24 @@ public sealed class ProjectsController(ProjectService projects) : ControllerBase
     public Task<ProjectDto> Update(Guid id, ProjectDto dto, CancellationToken ct) => projects.UpdateAsync(id, dto, ct, Editor);
 
     /// <summary>
-    /// Who is saving. A schedule (or anything a scheduled start depends on) saved by someone who may not
-    /// run operations waits until someone who may approves it.
+    /// Approves the project's waiting changes, so that its operations can be started and it can be edited
+    /// again. Send the version from the project's approval: it names what was looked at, and the call is
+    /// refused if that changed. Approving is deciding what runs, which is why it needs the permission to run.
+    /// </summary>
+    [HttpPost("{id:guid}/approve"), RequireScope(ApiScopes.RunsWrite)]
+    public Task<ProjectDto> Approve(Guid id, ApproveChangesRequest request, CancellationToken ct) =>
+        projects.ApproveAsync(id, request.Version, User.Identity?.Name ?? "", ct);
+
+    /// <summary>
+    /// Rejects the project's waiting changes: its source, environments, operations and the hosting
+    /// connections it uses go back to what was last approved.
+    /// </summary>
+    [HttpPost("{id:guid}/reject"), RequireScope(ApiScopes.RunsWrite)]
+    public Task<ProjectDto> Reject(Guid id, CancellationToken ct) => projects.RejectAsync(id, ct);
+
+    /// <summary>
+    /// Who is saving. What someone who may not run operations changes about an operation (or about the
+    /// source and environments its runs depend on) waits until someone who may approves it.
     /// </summary>
     private Editor Editor => new(User.Identity?.Name ?? "", ApiScopes.Grants(ApiAuthentication.ScopesOf(User), ApiScopes.RunsWrite));
 

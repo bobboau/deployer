@@ -73,7 +73,8 @@ public sealed class Scheduler(DeployerDbContext db, RunService runs, ILogger<Sch
     public async Task<List<Guid>> StartDueAsync(DateTime nowUtc, TimeZoneInfo zone, CancellationToken ct)
     {
         var started = new List<Guid>();
-        var due = await db.Operations.Where(o => o.NextRunAt != null && o.NextRunAt <= nowUtc && !o.SchedulePending).ToListAsync(ct);
+        var due = await db.Operations.Where(o => o.NextRunAt != null && o.NextRunAt <= nowUtc && !o.SchedulePending
+            && db.Projects.Any(p => p.Id == o.ProjectId && p.ApprovedJson != null)).ToListAsync(ct);
         foreach (var operation in due)
         {
             var schedule = operation.ScheduleJson is null ? null : CoreJson.Read<ScheduleDto>(operation.ScheduleJson);
@@ -107,11 +108,11 @@ public sealed class ScheduleWorker(IServiceScopeFactory scopes, ILogger<Schedule
         try
         {
             await using var scope = scopes.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<ProjectService>().AdoptExistingSchedulesAsync(stoppingToken);
+            await scope.ServiceProvider.GetRequiredService<ApprovalService>().AdoptAsync(stoppingToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "Could not record the schedules that were already in place");
+            logger.LogError(ex, "Could not put unapproved operations on hold");
         }
 
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));

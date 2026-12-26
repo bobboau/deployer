@@ -11,10 +11,8 @@ namespace Deployer.Core;
 /// Reads and saves projects as whole aggregates (source, environments, operations). All validation is
 /// driven by the descriptors in the registry; nothing here knows what any provider's settings mean.
 /// </summary>
-public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistry registry, CredentialService credentials)
+public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistry registry, CredentialService credentials, ApprovalService approvals)
 {
-    private readonly ScheduleChanges _changes = new(registry);
-
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
     private static partial Regex StepName();
 
@@ -41,167 +39,55 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
         })];
     }
 
-    public async Task<ProjectDto> GetAsync(Guid id, CancellationToken ct) => ToDto(await LoadAsync(id, tracking: false, ct));
+    public async Task<ProjectDto> GetAsync(Guid id, CancellationToken ct) => await ToDtoAsync(await LoadAsync(id, tracking: false, ct), ct);
 
-    /// <param name="editor">Who is saving; schedules they may not start themselves wait for approval. Null: the server itself.</param>
+    /// <param name="editor">Who is saving; what someone who may not run operations changes waits for approval. Null: the server itself.</param>
     public async Task<ProjectDto> CreateAsync(ProjectDto dto, CancellationToken ct, Editor? editor = null)
     {
         await ValidateAsync(dto, ct);
         var project = new Project { Id = Guid.NewGuid(), CreatedAt = DateTime.UtcNow };
         db.Projects.Add(project);
         Apply(project, dto);
-        ReviewSchedules(project, editor ?? Editor.System);
+        await approvals.ReviewAsync(project, editor ?? Editor.System, ct);
         await db.SaveChangesAsync(ct);
-        return ToDto(project);
+        return await ToDtoAsync(project, ct);
     }
 
-    /// <param name="editor">Who is saving; schedules they may not start themselves wait for approval. Null: the server itself.</param>
+    /// <param name="editor">Who is saving; what someone who may not run operations changes waits for approval. Null: the server itself.</param>
     public async Task<ProjectDto> UpdateAsync(Guid id, ProjectDto dto, CancellationToken ct, Editor? editor = null)
     {
-        await ValidateAsync(dto, ct);
+        editor ??= Editor.System;
         var project = await LoadAsync(id, tracking: true, ct);
+        ApprovalService.EnsureOpen(project);
+        await ValidateAsync(dto, ct);
+        ApprovalService.EnsureNothingApprovedIsRemoved(project, dto.Environments.Select(e => e.Id), dto.Operations.Select(o => o.Id), editor);
         Apply(project, dto);
-        ReviewSchedules(project, editor ?? Editor.System);
+        await approvals.ReviewAsync(project, editor, ct);
         await db.SaveChangesAsync(ct);
-        return ToDto(project);
+        return await ToDtoAsync(project, ct);
     }
 
     /// <summary>
-    /// After a save: decides for every operation whether its schedule may go on running. What someone who
-    /// may run operations saves is approved by that. Anyone else leaves the schedule running only if nothing
-    /// a scheduled start depends on differs from what was approved; otherwise it waits.
+    /// Approves the project's waiting changes, as described by <paramref name="version"/>. Refused when
+    /// they changed since the approver looked, so that nothing unseen is approved.
     /// </summary>
-    private static void ReviewSchedules(Project project, Editor editor)
+    public async Task<ProjectDto> ApproveAsync(Guid id, string version, string approver, CancellationToken ct)
     {
-        var now = DateTime.UtcNow;
-        foreach (var operation in project.Operations)
-        {
-            var snapshot = ScheduleSnapshot.Of(project, operation);
-            var json = snapshot.ToJson();
-            if (editor.MayRun)
-            {
-                if (operation.ScheduleApprovedJson != json || operation.SchedulePending)
-                {
-                    operation.ScheduleApprovedJson = json;
-                    operation.ScheduleApprovedBy = editor.Name;
-                    operation.ScheduleApprovedAt = now;
-                }
-                Settle(operation, snapshot.Schedule, now);
-            }
-            else if (snapshot.Schedule is not { Enabled: true })
-            {
-                // Nothing starts by itself, so nothing waits. Turning it on again later is a change to approve.
-                if (ScheduleSnapshot.FromJson(operation.ScheduleApprovedJson) is { Schedule: { Enabled: true } } approved)
-                {
-                    approved.Schedule.Enabled = false;
-                    operation.ScheduleApprovedJson = approved.ToJson();
-                }
-                Settle(operation, snapshot.Schedule, now);
-            }
-            else if (operation.ScheduleApprovedJson == json)
-            {
-                Settle(operation, snapshot.Schedule, now);
-            }
-            else
-            {
-                operation.SchedulePending = true;
-                operation.ScheduleRequestedBy = editor.Name;
-                operation.ScheduleRequestedAt = now;
-                operation.NextRunAt = null;
-            }
-        }
-    }
-
-    /// <summary>Nothing waits (any longer): the schedule, if it is on, has a next start.</summary>
-    private static void Settle(Operation operation, ScheduleDto? schedule, DateTime now)
-    {
-        operation.SchedulePending = false;
-        operation.ScheduleRequestedBy = null;
-        operation.ScheduleRequestedAt = null;
-        if (schedule is not { Enabled: true }) operation.NextRunAt = null;
-        else operation.NextRunAt ??= ScheduleTimes.Next(schedule, now, TimeZoneInfo.Local);
-    }
-
-    /// <summary>
-    /// Approves the waiting schedule of an operation, as it is described by <paramref name="version"/>.
-    /// Refused when it changed since the approver looked, so that nothing unseen is approved.
-    /// </summary>
-    public async Task<ProjectDto> ApproveScheduleAsync(Guid operationId, string version, string approver, CancellationToken ct)
-    {
-        var (project, operation) = await LoadOperationAsync(operationId, ct);
-        if (!operation.SchedulePending) throw new ValidationFailedException(["This schedule is not waiting for approval."]);
-        var snapshot = ScheduleSnapshot.Of(project, operation);
-        var json = snapshot.ToJson();
-        if (ScheduleSnapshot.VersionOf(json) != version?.Trim())
-            throw new ValidationFailedException(["The operation changed again after this summary was made. Look at the changes again before approving."]);
-
-        operation.ScheduleApprovedJson = json;
-        operation.ScheduleApprovedBy = approver;
-        operation.ScheduleApprovedAt = DateTime.UtcNow;
-        Settle(operation, snapshot.Schedule, DateTime.UtcNow);
+        var project = await LoadAsync(id, tracking: true, ct);
+        await approvals.ApproveAsync(project, version, approver, ct);
         await db.SaveChangesAsync(ct);
-        return ToDto(project);
+        return await ToDtoAsync(project, ct);
     }
 
-    /// <summary>Rejects the waiting schedule: it is turned off. The operation itself stays as it was edited.</summary>
-    public async Task<ProjectDto> RejectScheduleAsync(Guid operationId, CancellationToken ct)
+    /// <summary>Rejects the project's waiting changes: everything goes back to what was last approved.</summary>
+    public async Task<ProjectDto> RejectAsync(Guid id, CancellationToken ct)
     {
-        var (project, operation) = await LoadOperationAsync(operationId, ct);
-        if (!operation.SchedulePending) throw new ValidationFailedException(["This schedule is not waiting for approval."]);
-        var schedule = CoreJson.Read<ScheduleDto>(operation.ScheduleJson);
-        schedule.Enabled = false;
-        schedule.NextRunAt = null;
-        operation.ScheduleJson = CoreJson.Write(schedule);
-        Settle(operation, schedule, DateTime.UtcNow);
+        var project = await LoadAsync(id, tracking: true, ct);
+        var others = await approvals.RejectAsync(project, ct);
+        // A hosting connection that was put back may be what other projects were waiting for, too.
+        foreach (var other in others) await approvals.RecheckAsync(await LoadAsync(other, tracking: true, ct), ct);
         await db.SaveChangesAsync(ct);
-        return ToDto(project);
-    }
-
-    /// <summary>
-    /// Schedules that were running before approvals existed keep running: what they do now is recorded as
-    /// approved, so that later changes have something to be compared with. Run once when the server starts.
-    /// </summary>
-    public async Task AdoptExistingSchedulesAsync(CancellationToken ct)
-    {
-        var unrecorded = await db.Operations.AsNoTracking()
-            .Where(o => o.ScheduleApprovedJson == null && !o.SchedulePending).Select(o => o.ProjectId).Distinct().ToListAsync(ct);
-        foreach (var projectId in unrecorded)
-        {
-            var project = await LoadAsync(projectId, tracking: true, ct);
-            foreach (var operation in project.Operations.Where(o => o.ScheduleApprovedJson is null && !o.SchedulePending))
-            {
-                operation.ScheduleApprovedJson = ScheduleSnapshot.Of(project, operation).ToJson();
-                // No name and no time: nobody approved it, it was simply there.
-            }
-        }
-        await db.SaveChangesAsync(ct);
-    }
-
-    private async Task<(Project Project, Operation Operation)> LoadOperationAsync(Guid operationId, CancellationToken ct)
-    {
-        var projectId = await db.Operations.AsNoTracking().Where(o => o.Id == operationId).Select(o => (Guid?)o.ProjectId).FirstOrDefaultAsync(ct)
-                        ?? throw new NotFoundException("Operation");
-        var project = await LoadAsync(projectId, tracking: true, ct);
-        return (project, project.Operations.First(o => o.Id == operationId));
-    }
-
-    private ScheduleApprovalDto? ApprovalOf(Project project, Operation operation)
-    {
-        if (operation.ScheduleJson is null || !operation.SchedulePending && CoreJson.Read<ScheduleDto>(operation.ScheduleJson) is { Enabled: false })
-            return null;
-        var approval = new ScheduleApprovalDto
-        {
-            Pending = operation.SchedulePending,
-            ApprovedBy = operation.ScheduleApprovedBy,
-            ApprovedAt = operation.ScheduleApprovedAt,
-        };
-        if (!operation.SchedulePending) return approval;
-        var snapshot = ScheduleSnapshot.Of(project, operation);
-        approval.Version = ScheduleSnapshot.VersionOf(snapshot.ToJson());
-        approval.Changes = _changes.Describe(ScheduleSnapshot.FromJson(operation.ScheduleApprovedJson), snapshot);
-        approval.RequestedBy = operation.ScheduleRequestedBy;
-        approval.RequestedAt = operation.ScheduleRequestedAt;
-        return approval;
+        return await ToDtoAsync(project, ct);
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken ct)
@@ -379,7 +265,7 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
         return schedule;
     }
 
-    private ProjectDto ToDto(Project project) => new()
+    private async Task<ProjectDto> ToDtoAsync(Project project, CancellationToken ct) => new()
     {
         Id = project.Id,
         Name = project.Name,
@@ -397,8 +283,9 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
         {
             Id = o.Id, Name = o.Name, Description = o.Description, Notes = o.Notes, Steps = CoreJson.Read<List<StepDto>>(o.StepsJson),
             Schedule = ReadSchedule(o),
-            ScheduleApproval = ApprovalOf(project, o),
+            Waiting = ApprovalService.Waits(project, o),
         })],
+        Approval = await approvals.DescribeAsync(project, ct),
     };
 
     private async Task ValidateAsync(ProjectDto dto, CancellationToken ct)

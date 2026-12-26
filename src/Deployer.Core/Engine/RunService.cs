@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Deployer.Core.Engine;
 
 /// <summary>What the API can do with runs: start, answer, cancel, read.</summary>
-public sealed class RunService(DeployerDbContext db, ProviderRegistry registry, RunQueue queue, RunCancellation cancellation)
+public sealed class RunService(DeployerDbContext db, ProviderRegistry registry, RunQueue queue, RunCancellation cancellation, RunSecrets secrets)
 {
     private const int MaxLogLines = 2000;
 
@@ -13,6 +13,8 @@ public sealed class RunService(DeployerDbContext db, ProviderRegistry registry, 
     {
         var operation = await db.Operations.AsNoTracking().FirstOrDefaultAsync(o => o.Id == operationId, ct)
                         ?? throw new NotFoundException("Operation");
+        if (operation.SchedulePending || !await db.Projects.AnyAsync(p => p.Id == operation.ProjectId && p.ApprovedJson != null, ct))
+            throw new ValidationFailedException([ApprovalService.StartRefusal]);
         var run = new OperationRun
         {
             Id = Guid.NewGuid(),
@@ -31,14 +33,29 @@ public sealed class RunService(DeployerDbContext db, ProviderRegistry registry, 
 
     public async Task<RunDto> SubmitInputAsync(Guid runId, string value, CancellationToken ct)
     {
+        var pending = await db.Runs.AsNoTracking().Where(r => r.Id == runId && r.Status == RunStatus.WaitingForInput)
+            .Select(r => r.PendingInputJson).FirstOrDefaultAsync(ct);
+        var secret = IsSecret(pending);
+        // A secret stays in memory: the database only learns that an answer was given.
+        if (secret) secrets.Answer(runId, value);
+        var stored = secret ? "" : value;
         var updated = await db.Runs.Where(r => r.Id == runId && r.Status == RunStatus.WaitingForInput)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(r => r.SubmittedInput, value)
+                .SetProperty(r => r.SubmittedInput, stored)
                 .SetProperty(r => r.Status, RunStatus.Queued), ct);
-        if (updated == 0) throw new ValidationFailedException("This run is not waiting for input.");
+        if (updated == 0)
+        {
+            if (secret) secrets.TakeAnswer(runId);
+            throw new ValidationFailedException("This run is not waiting for input.");
+        }
         queue.Enqueue(runId);
         return await GetAsync(runId, ct);
     }
+
+    /// <summary>Whether a run's pending prompt asks for a secret.</summary>
+    internal static bool IsSecret(string? pendingInputJson) =>
+        pendingInputJson is not null
+        && System.Text.Json.JsonSerializer.Deserialize<PendingInput>(pendingInputJson, CoreJson.Options) is { Kind: InputKind.Secret };
 
     public async Task<RunDto> CancelAsync(Guid runId, CancellationToken ct)
     {
@@ -50,6 +67,7 @@ public sealed class RunService(DeployerDbContext db, ProviderRegistry registry, 
                 .SetProperty(r => r.PendingInputJson, (string?)null)
                 .SetProperty(r => r.FinishedAt, now), ct);
         if (updated == 0) cancellation.Cancel(runId);
+        else secrets.Forget(runId);
         return await GetAsync(runId, ct);
     }
 

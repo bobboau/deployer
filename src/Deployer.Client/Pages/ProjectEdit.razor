@@ -24,6 +24,26 @@
     <h1>@(Id is null ? "New project" : $"Configure {_project.Name}")</h1>
 </div>
 
+@if (_project.Approval is { Pending: true, CanReject: true })
+{
+    <div class="prompt approval">
+        <label>This project cannot be changed right now</label>
+        <p>
+            Changes to it are waiting for approval. Someone who may run operations has to approve or reject them on
+            <a href="projects/@Id">the project's page</a> before anything else is changed.
+        </p>
+    </div>
+}
+else if (!Session.Can(ApiScopes.RunsWrite))
+{
+    <p class="hint">
+        You may not run operations. What you change here about the source, the environments or an operation (its name,
+        steps or schedule) has to be approved by someone who may, who is shown exactly what changed. Until then the
+        operations it touches cannot be started and nothing more can be edited. You cannot remove an environment or an
+        operation that was approved.
+    </p>
+}
+
 <section class="card">
     <h2>Project</h2>
     <div class="field">
@@ -180,14 +200,6 @@
                 <small>Shown to whoever runs this operation.</small>
             </div>
             <ScheduleEditor Operation="operation" IdPrefix="@($"{opPrefix}-schedule")" />
-            @if (operation.Schedule is { Enabled: true } && !Session.Can(ApiScopes.RunsWrite))
-            {
-                <p class="hint">
-                    You may not run operations, so a schedule you set, and any later change of yours to this operation's
-                    steps or to the project's source and environments, waits for approval by someone who may. Until
-                    then the schedule starts nothing.
-                </p>
-            }
 
             <ol class="steps-edit">
                 @for (var i = 0; i < operation.Steps.Count; i++)

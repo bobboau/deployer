@@ -1,4 +1,5 @@
 using Deployer.Providers.Azure;
+using Deployer.Providers.FDroid;
 using Deployer.Providers.Forgejo;
 using Deployer.Providers.GitHub;
 using Deployer.Providers.HandOff;
@@ -18,5 +19,6 @@ public static class ProviderModules
         .AddAzureProviders()
         .AddSqlServerProviders()
         .AddForgejoProvider()
-        .AddHandOffProviders();
+        .AddHandOffProviders()
+        .AddFDroidProviders();
 }

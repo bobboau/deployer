@@ -15,10 +15,12 @@ public sealed class HostingConnectionsController(HostingConnectionService connec
     public Task<HostingConnectionDto> Get(Guid id, CancellationToken ct) => connections.GetAsync(id, ct);
 
     [HttpPost, RequireScope(ApiScopes.HostingWrite)]
-    public Task<HostingConnectionDto> Create(HostingConnectionDto dto, CancellationToken ct) => connections.SaveAsync(null, dto, ct);
+    public Task<HostingConnectionDto> Create(HostingConnectionDto dto, CancellationToken ct) => connections.SaveAsync(null, dto, ct, Editor);
 
     [HttpPut("{id:guid}"), RequireScope(ApiScopes.HostingWrite)]
-    public Task<HostingConnectionDto> Update(Guid id, HostingConnectionDto dto, CancellationToken ct) => connections.SaveAsync(id, dto, ct);
+    public Task<HostingConnectionDto> Update(Guid id, HostingConnectionDto dto, CancellationToken ct) => connections.SaveAsync(id, dto, ct, Editor);
+
+    private Editor Editor => new(User.Identity?.Name ?? "", ApiScopes.Grants(ApiAuthentication.ScopesOf(User), ApiScopes.RunsWrite));
 
     [HttpDelete("{id:guid}"), RequireScope(ApiScopes.HostingWrite)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)

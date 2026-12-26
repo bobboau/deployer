@@ -55,11 +55,19 @@ Read `docs/ARCHITECTURE.md` before changing anything structural. The rules below
    (filter by typing, free text still allowed). Use `Combo` for any pick-from-a-list control; do not add
    bare text inputs for values that can be enumerated, and never show an id where a name is available.
 
-9. **A schedule is a way of running.** A schedule saved by someone without `runs:write`, or any change
-   by them to what a scheduled start does, waits for approval by someone who has it
-   (`ProjectService.ReviewSchedules`, `ScheduleSnapshot`). The summary the approver reads is computed by
-   the server from the stored settings (`ScheduleChanges`); never add a free-text reason from the editor
-   in its place. Anything new that can change what a scheduled run does belongs in the snapshot.
+9. **Editing a project is a way of running it.** Whatever someone without `runs:write` changes about
+   what runs do (source, environments, the hosting connections they use, operations' names, steps and
+   schedules) waits for approval by someone who has it. Until it is approved or rejected the operations
+   it touches cannot be started, and nothing in the project can be edited by anyone; rejecting puts the
+   approved state back (`ApprovalService`, `ProjectState`). A save is never an approval of waiting
+   changes. The summary the approver reads is computed by the server from the stored settings
+   (`StateChanges`); never add a free-text reason from the editor in its place. Anything new that can
+   change what a run does belongs in `ProjectState`.
+
+10. **Secrets typed during a run stay in memory.** A prompt of kind `Secret` (`input.secret`) never
+    reaches the database, the log or the API (`RunSecrets`); steps hand on a reference and call
+    `context.Secrets.Reveal` where the secret is used. Do not store one, write it to a file, or pass it
+    on a command line.
 
 ## Operating the running application
 

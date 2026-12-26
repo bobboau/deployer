@@ -28,6 +28,9 @@ public sealed class ProjectDto
     public Guid? SourceCredentialId { get; set; }
     public List<EnvironmentDto> Environments { get; set; } = [];
     public List<OperationDto> Operations { get; set; } = [];
+
+    /// <summary>Whether changes to the project wait for approval. Set by the server; ignored when saving.</summary>
+    public ProjectApprovalDto? Approval { get; set; }
 }
 
 /// <summary>
@@ -77,18 +80,22 @@ public sealed class OperationDto
     /// <summary>When the operation starts by itself. Null: only when someone starts it.</summary>
     public ScheduleDto? Schedule { get; set; }
 
-    /// <summary>Whether the schedule may run. Set by the server; ignored when saving. Null without a schedule that is on.</summary>
-    public ScheduleApprovalDto? ScheduleApproval { get; set; }
+    /// <summary>
+    /// True while the operation cannot be started, by hand or by its schedule, because changes that touch
+    /// it wait for approval (see the project's approval). Set by the server; ignored when saving.
+    /// </summary>
+    public bool Waiting { get; set; }
 }
 
 /// <summary>
-/// A schedule starts runs only as long as what it does (the schedule, the operation's steps, the project's
-/// source and environments) is what someone who may run operations saved or approved. When someone without
-/// that permission changes any of it, the schedule waits here until it is approved or rejected.
+/// Editing a project decides what its runs do. What someone who may run operations saves is approved by
+/// that; what anyone else changes (source, environments, the hosting connections they use, operations'
+/// names, steps and schedules) waits here. While it waits the operations it touches cannot be started and
+/// nothing in the project can be edited, until someone who may run operations approves it or rejects it,
+/// which puts back what was last approved.
 /// </summary>
-public sealed class ScheduleApprovalDto
+public sealed class ProjectApprovalDto
 {
-    /// <summary>True while the schedule waits for approval and starts nothing.</summary>
     public bool Pending { get; set; }
 
     /// <summary>What differs from what was last approved, one sentence each, worked out by the server.</summary>
@@ -96,15 +103,18 @@ public sealed class ScheduleApprovalDto
 
     /// <summary>Names the exact state that waits. Send it back when approving, so that nothing unseen is approved.</summary>
     public string? Version { get; set; }
-    public string? RequestedBy { get; set; }
-    public DateTime? RequestedAt { get; set; }
+    public string? ChangedBy { get; set; }
+    public DateTime? ChangedAt { get; set; }
     public string? ApprovedBy { get; set; }
     public DateTime? ApprovedAt { get; set; }
+
+    /// <summary>False when nothing was ever approved, so there is no state to go back to.</summary>
+    public bool CanReject { get; set; }
 }
 
-public sealed class ApproveScheduleRequest
+public sealed class ApproveChangesRequest
 {
-    /// <summary><see cref="ScheduleApprovalDto.Version"/> of what the approver looked at.</summary>
+    /// <summary><see cref="ProjectApprovalDto.Version"/> of what the approver looked at.</summary>
     public string Version { get; set; } = "";
 }
 
@@ -224,6 +234,8 @@ public enum InputKind
     Select,
     Confirm,
     Text,
+    /// <summary>Typed into a password box. The answer is kept in the server's memory for the run only and never stored.</summary>
+    Secret,
 }
 
 public sealed record InputOption(string Value, string Label, string? Description = null);

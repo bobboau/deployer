@@ -45,9 +45,9 @@ public sealed class Api(HttpClient http, Session session)
     public Task DeleteCredentialAsync(Guid id) => Send(HttpMethod.Delete, $"api/credentials/{id}");
 
     public Task<RunDto> StartRunAsync(Guid operationId) => Send<RunDto>(HttpMethod.Post, $"api/operations/{operationId}/runs");
-    public Task<ProjectDto> ApproveScheduleAsync(Guid operationId, string version) =>
-        Send<ProjectDto>(HttpMethod.Post, $"api/operations/{operationId}/schedule/approve", new ApproveScheduleRequest { Version = version });
-    public Task<ProjectDto> RejectScheduleAsync(Guid operationId) => Send<ProjectDto>(HttpMethod.Post, $"api/operations/{operationId}/schedule/reject");
+    public Task<ProjectDto> ApproveProjectAsync(Guid projectId, string version) =>
+        Send<ProjectDto>(HttpMethod.Post, $"api/projects/{projectId}/approve", new ApproveChangesRequest { Version = version });
+    public Task<ProjectDto> RejectProjectAsync(Guid projectId) => Send<ProjectDto>(HttpMethod.Post, $"api/projects/{projectId}/reject", new { });
     public Task<List<RunSummaryDto>> RunsAsync(Guid operationId) => Get<List<RunSummaryDto>>($"api/operations/{operationId}/runs");
     public Task<RunDto> RunAsync(Guid id) => Get<RunDto>($"api/runs/{id}");
     public Task<RunDto> SubmitInputAsync(Guid id, string value) => Send<RunDto>(HttpMethod.Post, $"api/runs/{id}/input", new SubmitInputRequest { Value = value });

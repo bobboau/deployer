@@ -16,7 +16,7 @@
         </div>
         @if (Session.Can(ApiScopes.RunsWrite))
         {
-            <button class="primary" disabled="@(_busy || (_run is not null && !Format.IsFinished(_run.Status)))" @onclick="Start">
+            <button class="primary" disabled="@(_busy || Operation.Waiting || (_run is not null && !Format.IsFinished(_run.Status)))" @onclick="Start">
                 @(_run is null ? "Start" : "Start again")
             </button>
         }
@@ -82,6 +82,11 @@
                     else if (input.Kind == InputKind.Text)
                     {
                         <input id="run-input-@_run.Id" type="text" @bind="_answer" />
+                    }
+                    else if (input.Kind == InputKind.Secret)
+                    {
+                        <input id="run-input-@_run.Id" type="password" autocomplete="off" @bind="_answer" @bind:event="oninput" />
+                        <p class="muted">Kept in the server's memory until this run ends. It is not stored, logged or shown again.</p>
                     }
                     <div class="actions">
                         <button class="primary" disabled="@(_busy || (input.Kind != InputKind.Confirm && string.IsNullOrEmpty(_answer)))"

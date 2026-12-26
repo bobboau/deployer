@@ -219,19 +219,57 @@ start a run: no step or engine code knows about it.
 - A start missed while the server was down happens once when it is back; the next is counted from then.
 - Like the run queue, this assumes one server process.
 
-**Approval.** A schedule makes an operation run with nobody there, so setting one is a way of running it.
-It therefore runs only while what a scheduled start does is what someone holding `runs:write` saved or
-approved. That is a `ScheduleSnapshot`: the schedule, the operation's steps, the project's source and its
-environments, kept on the operation as `ScheduleApprovedJson`. `ProjectService.ReviewSchedules` runs on
-every save: a save by someone with `runs:write` approves what it saves; a save by anyone else leaves the
-schedule running only if the snapshot is unchanged, and otherwise sets `SchedulePending`, which clears
-`NextRunAt` so nothing starts. `POST /api/operations/{id}/schedule/approve` and `…/reject` need
-`runs:write`; approving names the snapshot's version, so what is approved is what was looked at.
+### Approval of changes
 
-What the approver reads (`ScheduleApprovalDto.Changes`) is worked out by `ScheduleChanges` from the two
-snapshots, with field labels from the catalog. Never let the editor supply that text, and when something
-new starts to influence what a scheduled run does, add it to the snapshot and to the description.
-Hosting connections and credentials are not in the snapshot: changing those needs other permissions.
+Editing a project decides what its next runs do, so it is a way of running. `ApprovalService` keeps, per
+project, the state someone holding `runs:write` last saved or approved (`Project.ApprovedJson`, a
+`ProjectState`): the source, the environments, **the hosting connections those go through**, and every
+operation's name, steps and schedule. Descriptions and notes are not part of it.
+
+- A save by someone with `runs:write` approves what it saves. A save by anyone else that leaves the state
+  different sets `ApprovalPending`. `ReviewAsync` runs before every save of a project, and
+  `ReviewConnectionAsync` before every save of a hosting connection, for each project that uses it.
+- While changes wait, the operations they touch cannot be started, by hand or by schedule
+  (`Operation.SchedulePending`, checked by `RunService.StartAsync` and the scheduler; a change to the
+  source, an environment or a connection touches every operation). **Nothing in the project or its
+  connections can be edited**, by anyone (`EnsureOpen`, `EnsureConnectionOpenAsync`): the summary an
+  approver reads is then of one person's one set of changes, and a save can never approve by accident.
+- `POST /api/projects/{id}/approve` (with the state's version, so that what is approved is what was
+  looked at) or `POST /api/projects/{id}/reject`, both `runs:write`. Rejecting puts the approved state
+  back, connections included. To keep that possible, someone without `runs:write` cannot remove an
+  approved environment or operation (their history would be gone for good).
+- A project nobody with `runs:write` has saved has nothing to go back to: it waits, stays editable, and
+  can only be approved. Saving it is never an approval.
+- Runs already started are not affected: a run keeps the steps it started with.
+
+What the approver reads (`ProjectApprovalDto.Changes`) is worked out by `StateChanges` from the two
+states, with field labels from the catalog. Never let the editor supply that text, and when something new
+starts to influence what a run does, add it to `ProjectState` and to the description. Credentials are not
+in the state (changing one needs `credentials:write`); which credential is used is.
+
+### Targets that build what they publish
+
+Most targets are handed a package (`IDeploymentProvider.DeployAsync`). Some build it themselves from a
+commit, on a machine and under an account Deployer has no access to, because what they hold (signing
+keys) must not be Deployer's to read. Such a target type also registers an `IPublishProvider`:
+`ListVersionsAsync` (what the next release can be called) and `PublishAsync` (item, chosen version, a
+secret typed for the run). The steps are `publish.list-versions` and `publish.commit`; the attempt is
+recorded in the deployment history like any other. Deployer never receives what was built.
+
+`Deployer.Providers.FDroid` is the first: hosting provider `fdroid-publisher` (the publisher's Unix
+socket on the same server, no credential) and target type `fdroid-app`. The publisher is a separate
+program (not in this repository) that owns the keystore, builds in a throwaway sandbox, signs, updates
+the repository and tags the commit; it answers only the account Deployer runs as, and decides for itself
+whether a commit may be published.
+
+### Secrets typed during a run
+
+`input.secret` asks in a password box (`InputKind.Secret`). The answer goes from the request into
+`RunSecrets`, a singleton that exists in memory only; the run's row records only that an answer came.
+The step's output is a reference (`ISecretAccess.Keep`), and a step that needs the secret calls
+`context.Secrets.Reveal`. The engine takes every held secret out of log lines, summaries and errors
+before they are stored, and forgets the run's secrets when it ends. A restart loses them: the step that
+needs one then fails and says so. Never put a typed secret in a step's output, a variable or a file.
 
 ### The engine
 

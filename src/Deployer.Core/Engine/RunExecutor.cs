@@ -20,6 +20,7 @@ public sealed class RunExecutor(
     FileArea files,
     RunLog runLog,
     RunCancellation cancellation,
+    RunSecrets secrets,
     ILogger<RunExecutor> logger)
 {
     public async Task ExecuteAsync(Guid runId, CancellationToken shutdown)
@@ -51,17 +52,19 @@ public sealed class RunExecutor(
                            ?? throw new StepFailedException($"Step type '{definition.TypeKey}' is not installed.");
 
                 var stepIndex = index;
-                void Log(string message) => runLog.Write(runId, stepIndex, message);
+                void Log(string message) => runLog.Write(runId, stepIndex, secrets.Redact(runId, message));
                 var source = new SourceAccess(project, registry, credentials);
                 var context = new StepContext
                 {
                     RunId = runId,
                     Config = new StepConfig(definition.Config, variables),
-                    Input = run.SubmittedInput,
+                    // A secret answer never reached the database: it waits in memory, or is gone and gets asked again.
+                    Input = RunService.IsSecret(run.PendingInputJson) ? secrets.TakeAnswer(runId) : run.SubmittedInput,
                     Logger = Log,
                     Source = source,
                     Deployments = new DeploymentAccess(runId, project, source, registry, credentials, locks, db, Log),
                     Files = files,
+                    Secrets = new SecretAccess(runId, secrets),
                 };
 
                 var result = await step.ExecuteAsync(context, ct);
@@ -77,7 +80,7 @@ public sealed class RunExecutor(
 
                 var completed = (StepResult.Completed)result;
                 variables[definition.Name] = completed.Output;
-                summaries[index] = completed.Summary;
+                summaries[index] = completed.Summary is null ? null : secrets.Redact(runId, completed.Summary);
                 run.VariablesJson = variables.ToJsonString();
                 run.SummariesJson = CoreJson.Write(summaries);
                 run.PendingInputJson = null;
@@ -97,14 +100,15 @@ public sealed class RunExecutor(
             if (ex is not (StepFailedException or ProviderException))
                 logger.LogError(ex, "Run {RunId} failed unexpectedly at step {Step}", runId, index);
             run.Status = RunStatus.Failed;
-            run.Error = ex.Message;
-            runLog.Write(runId, index, ex.Message, isError: true);
+            run.Error = secrets.Redact(runId, ex.Message);
+            runLog.Write(runId, index, run.Error, isError: true);
         }
         finally
         {
             cancellation.Unregister(runId);
         }
 
+        secrets.Forget(runId); // the run is over: nothing typed for it is kept
         run.PendingInputJson = null;
         run.FinishedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(CancellationToken.None);

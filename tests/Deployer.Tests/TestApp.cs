@@ -20,6 +20,8 @@ public sealed class TestApp : IAsyncDisposable
     public FakeSource Source { get; } = new();
     public FakeTarget Target { get; } = new();
     public FakeFiles RemoteFiles { get; } = new();
+    public FakeSecretUser SecretUser { get; } = new();
+    public FakePublisher Publisher { get; } = new();
 
     /// <summary>This test's file area: a folder of its own, removed afterwards.</summary>
     public string Files { get; } = Directory.CreateTempSubdirectory("deployer-test-files-").FullName;
@@ -40,6 +42,8 @@ public sealed class TestApp : IAsyncDisposable
         services.AddSingleton<IExportProvider, FakeExport>();
         services.AddSingleton<IFileSourceProvider>(RemoteFiles);
         services.AddSingleton<ICredentialType, FakeCredentialType>();
+        services.AddSingleton<IOperationStep>(SecretUser);
+        services.AddSingleton<IPublishProvider>(Publisher);
         _services = services.BuildServiceProvider();
 
         using var scope = _services.CreateScope();
@@ -85,6 +89,14 @@ public sealed class TestApp : IAsyncDisposable
         var run = await Use<RunService, RunDto>(r => r.StartAsync(operationId, default));
         return await Execute(run.Id);
     }
+
+    /// <summary>Every column of the run and its log, as one text: what a secret must never turn up in.</summary>
+    public Task<string> EverythingStoredAbout(Guid runId) => Use<DeployerDbContext, string>(async db =>
+    {
+        var run = await db.Runs.AsNoTracking().FirstAsync(r => r.Id == runId);
+        var logs = await db.RunLogs.AsNoTracking().Where(l => l.RunId == runId).Select(l => l.Message).ToListAsync();
+        return System.Text.Json.JsonSerializer.Serialize(run) + string.Join("\n", logs);
+    });
 
     public async Task<RunDto> Answer(Guid runId, string value)
     {

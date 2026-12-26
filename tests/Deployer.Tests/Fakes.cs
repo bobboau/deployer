@@ -173,3 +173,41 @@ public sealed class FakeFiles : IFileSourceProvider
         return Task.FromResult<Stream>(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Files[file.Path].Contents)));
     }
 }
+
+/// <summary>A step that needs a secret typed during the run, and carelessly writes it to the log.</summary>
+public sealed class FakeSecretUser : IOperationStep
+{
+    public List<string> Seen { get; } = [];
+
+    public StepTypeDescriptor Descriptor { get; } = new()
+    {
+        Key = "fake.use-secret", DisplayName = "Use a secret", Category = "Test",
+        Fields = [new() { Key = "secret", Label = "Secret", Kind = FieldKind.Expression, Required = true }],
+    };
+
+    public Task<StepResult> ExecuteAsync(IStepContext context, CancellationToken ct)
+    {
+        var secret = context.Secrets.Reveal(context.Config.GetValue("secret"));
+        Seen.Add(secret);
+        context.Log($"Signing with {secret}");
+        return Task.FromResult<StepResult>(new StepResult.Completed(Summary: $"Signed with {secret}"));
+    }
+}
+
+/// <summary>Makes the fake target one that builds what it publishes, and remembers what it was asked.</summary>
+public sealed class FakePublisher : IPublishProvider
+{
+    public string TargetTypeKey => "fake-target";
+    public List<(string Target, string Commit, string? Version, string? Secret)> Published { get; } = [];
+
+    public Task<IReadOnlyList<PublishVersion>> ListVersionsAsync(DeploymentContext context, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<PublishVersion>>([new("patch", "1.0.1 (patch)", "after 1.0.0"), new("minor", "1.1.0 (minor)", "after 1.0.0")]);
+
+    public Task<DeploymentOutcome> PublishAsync(DeploymentContext context, PublishRequest request, Action<string> log, CancellationToken ct)
+    {
+        if (request.Secret != "correct horse") return Task.FromResult(new DeploymentOutcome(false, "the password doesn't open the keystore"));
+        log($"Building {request.Item.CommitSha} with {request.Secret}");
+        Published.Add((context.Get("target") ?? "", request.Item.CommitSha ?? "", request.Version, request.Secret));
+        return Task.FromResult(new DeploymentOutcome(true, $"Published as {request.Version}"));
+    }
+}

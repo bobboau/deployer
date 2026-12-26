@@ -32,6 +32,20 @@ public class Project
     public List<Operation> Operations { get; set; } = [];
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
+
+    /// <summary>
+    /// Everything that decides what this project's runs do (source, environments and their hosting
+    /// connections, operations) as someone who may run operations last saved or approved it, as JSON.
+    /// Null when nobody who may has yet. Rejecting waiting changes puts this state back.
+    /// </summary>
+    public string? ApprovedJson { get; set; }
+    public string? ApprovedBy { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+
+    /// <summary>True while the project differs from what was approved. Nothing in it can be edited until that is approved or rejected.</summary>
+    public bool ApprovalPending { get; set; }
+    public string? ChangedBy { get; set; }
+    public DateTime? ChangedAt { get; set; }
 }
 
 /// <summary>
@@ -83,15 +97,15 @@ public class Operation
     /// <summary>When the schedule starts it next (UTC); null when there is no enabled schedule, or it waits for approval.</summary>
     public DateTime? NextRunAt { get; set; }
 
-    /// <summary>
-    /// What a scheduled start does (schedule, steps, source, environments) as someone who may run operations
-    /// last saw it, as JSON; null when nobody who may has saved or approved it yet.
-    /// </summary>
+    /// <summary>From before whole projects were approved; read once, when such a database is first opened.</summary>
     public string? ScheduleApprovedJson { get; set; }
     public string? ScheduleApprovedBy { get; set; }
     public DateTime? ScheduleApprovedAt { get; set; }
 
-    /// <summary>True while the schedule is on but differs from what was approved: it starts nothing until approved.</summary>
+    /// <summary>
+    /// True while changes that touch this operation wait for approval (or nothing in the project was ever
+    /// approved): it then starts neither by hand nor by its schedule. Kept in step by ApprovalService.
+    /// </summary>
     public bool SchedulePending { get; set; }
     /// <summary>Who made the change that is waiting, and when.</summary>
     public string? ScheduleRequestedBy { get; set; }

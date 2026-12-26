@@ -165,13 +165,24 @@ leave out of `environments` or `operations` is deleted.
   `nextRunAt` (UTC). Scheduled runs have `startedBy: "schedule"`. Leave `schedule` out, or set
   `enabled: false`, for an operation that only starts by hand. **Adding a schedule to an operation that
   deploys makes it deploy unattended**: do it only when the user asked for exactly that.
-- A schedule saved without `runs:write` waits for approval, and so does a scheduled operation after any
-  change without `runs:write` to its schedule or steps or to the project's source or environments. The
-  operation then has `scheduleApproval: {pending: true, changes[], version, requestedBy, …}` and starts
-  nothing. Say so to the user and show them `changes`; do not work around it. With `runs:write`,
-  `POST /api/operations/{id}/schedule/approve` with `{"version": "<scheduleApproval.version>"}` approves it
-  and `POST /api/operations/{id}/schedule/reject` turns the schedule off. **Approve only when the user,
-  having seen the changes, asked for it.**
+- **Changes made without `runs:write` wait for approval.** That covers the project's source and
+  environments, the hosting connections they use, and operations' names, steps and schedules (descriptions
+  and notes do not count). The project then has `approval: {pending: true, changes[], version, changedBy,
+  canReject}`, the operations it touches have `waiting: true` and cannot be started, and **every further
+  edit of the project or its connections is refused (400) until it is approved or rejected**. So make all
+  the changes you intend in one save, then tell the user what is waiting and show them `changes`; do not
+  work around it. Without `runs:write` you also cannot remove an approved environment or operation.
+  With `runs:write`: `POST /api/projects/{id}/approve` with `{"version": "<approval.version>"}`, or
+  `POST /api/projects/{id}/reject`, which puts the approved state back. **Approve or reject only when the
+  user, having seen the changes, asked for it.**
+- `input.secret` asks for a secret (`pendingInput.kind: Secret`). Never answer such a prompt yourself and
+  never ask the user for the value: they type it into the page.
+- `publish.list-versions` and `publish.commit` work with environments that build what they publish
+  (target type `fdroid-app` on a `fdroid-publisher` connection: Android apps, signed by a publisher on the
+  server). A publish operation is: `source.list-merges` → `input.select` → `publish.list-versions` →
+  `input.select` → `input.secret` → `publish.commit` (`item`, `version`, `secret` referring to those
+  steps). It signs and releases an app: **never start one or answer its prompts unless the user asked
+  for exactly that, and never its secret prompt.**
 - `source.list-merges` lists merged pull (or merge) requests, newest first, optionally only those merged
   into `branch`; each can go straight to `deploy.artifact` (its artifact is the code after the merge).
 - An environment whose target is a hand-off folder installs on the server itself (a receiver there unpacks

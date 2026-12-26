@@ -18,6 +18,7 @@
     <ProjectReference Include="..\Deployer.Providers.SqlServer\Deployer.Providers.SqlServer.csproj" />
     <ProjectReference Include="..\Deployer.Providers.Forgejo\Deployer.Providers.Forgejo.csproj" />
     <ProjectReference Include="..\Deployer.Providers.HandOff\Deployer.Providers.HandOff.csproj" />
+    <ProjectReference Include="..\Deployer.Providers.FDroid\Deployer.Providers.FDroid.csproj" />
   </ItemGroup>
 
 </Project>

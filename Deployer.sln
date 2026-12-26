@@ -35,6 +35,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Deployer.Providers.Forgejo"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Deployer.Providers.HandOff", "src\Deployer.Providers.HandOff\Deployer.Providers.HandOff.csproj", "{B7E7E226-766C-4D3A-9AA9-8FD83AB9AA56}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Deployer.Providers.FDroid", "src\Deployer.Providers.FDroid\Deployer.Providers.FDroid.csproj", "{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -213,6 +215,18 @@ Global
 		{B7E7E226-766C-4D3A-9AA9-8FD83AB9AA56}.Release|x64.Build.0 = Release|Any CPU
 		{B7E7E226-766C-4D3A-9AA9-8FD83AB9AA56}.Release|x86.ActiveCfg = Release|Any CPU
 		{B7E7E226-766C-4D3A-9AA9-8FD83AB9AA56}.Release|x86.Build.0 = Release|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Debug|x64.Build.0 = Debug|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Debug|x86.Build.0 = Debug|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Release|x64.ActiveCfg = Release|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Release|x64.Build.0 = Release|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Release|x86.ActiveCfg = Release|Any CPU
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -232,5 +246,6 @@ Global
 		{520F19AC-BEBC-4FD9-85C3-FD0DDEDB4D49} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{174EB8FE-58E8-40CD-AC04-1F5A279C484C} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{B7E7E226-766C-4D3A-9AA9-8FD83AB9AA56} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{94F69A57-DBF3-42F4-BEDD-A30C9D5FB7EC} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

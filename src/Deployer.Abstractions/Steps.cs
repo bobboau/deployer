@@ -58,6 +58,26 @@ public interface IStepContext
     IDeploymentAccess Deployments { get; }
     /// <summary>The server's file area: the only folder steps may read and write files in.</summary>
     IFileAccess Files { get; }
+    /// <summary>Secrets typed during this run, which exist in the server's memory only.</summary>
+    ISecretAccess Secrets { get; }
+}
+
+/// <summary>
+/// Secrets someone typed into a prompt of this run (<see cref="InputKind.Secret"/>). They are held in the
+/// server's memory until the run ends and are never written to the database, the run log or the API. A
+/// step that asks for one returns <see cref="Keep"/> as its output; what later steps can refer to is only
+/// that reference, and the step that needs the secret itself calls <see cref="Reveal"/>.
+/// </summary>
+public interface ISecretAccess
+{
+    /// <summary>Holds a secret for the rest of the run and returns the reference to hand on as a step's output.</summary>
+    JsonNode Keep(string value);
+
+    /// <summary>
+    /// The secret a reference stands for. Fails the step when the value is not such a reference, or the
+    /// secret is gone (the server restarted since it was typed): the run then has to be started again.
+    /// </summary>
+    string Reveal(JsonNode? reference);
 }
 
 /// <summary>
@@ -123,6 +143,10 @@ public interface IDeploymentAccess
     Task<IReadOnlyList<RemoteFile>> ListFilesAsync(Guid environmentId, CancellationToken ct);
     Task<Stream> OpenFileAsync(Guid environmentId, RemoteFile file, CancellationToken ct);
     Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct);
+    /// <summary>The versions the environment's next release can be given; fails the step if it does not build what it publishes.</summary>
+    Task<IReadOnlyList<PublishVersion>> ListVersionsAsync(Guid environmentId, CancellationToken ct);
+    /// <summary>Has the environment build and publish the item's commit, and records the result. Throws <see cref="StepFailedException"/> on failure.</summary>
+    Task<string?> PublishAsync(Guid environmentId, PublishRequest request, CancellationToken ct);
     /// <summary>Items successfully deployed to the environment, most recent first, each once.</summary>
     Task<IReadOnlyList<SourceItem>> ListDeployedAsync(Guid environmentId, int limit, CancellationToken ct);
 }

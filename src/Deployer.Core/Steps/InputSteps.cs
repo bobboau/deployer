@@ -122,3 +122,37 @@ public sealed class ConfirmStep : IOperationStep
                 SubmitLabel = InputFields.ButtonText(context),
             }));
 }
+
+public sealed class SecretStep : IOperationStep
+{
+    public StepTypeDescriptor Descriptor { get; } = new()
+    {
+        Key = "input.secret",
+        DisplayName = "Ask for a secret",
+        Category = StepFields.Input,
+        Description = "Pauses the run and asks for something secret, such as a signing password, in a password box. "
+                      + "What is typed is kept in the server's memory until the run ends: it is not stored, logged or shown, and a later step that needs it refers to this step.",
+        Output = "A reference to the secret, for a later step that needs it. The secret itself cannot be read or displayed.",
+        Fields =
+        [
+            new() { Key = "label", Label = "Prompt", Required = true, Placeholder = "Signing password" },
+            new()
+            {
+                Key = "message", Label = "Message", Kind = FieldKind.Multiline,
+                Placeholder = "This signs ${change.label}.", Help = "Shown above the box: say what the secret will be used for.",
+            },
+            InputFields.Button("Sign and publish"),
+        ],
+    };
+
+    public Task<StepResult> ExecuteAsync(IStepContext context, CancellationToken ct) =>
+        Task.FromResult<StepResult>(!string.IsNullOrEmpty(context.Input)
+            ? new StepResult.Completed(context.Secrets.Keep(context.Input), "Entered")
+            : new StepResult.AwaitInput(new PendingInput
+            {
+                Kind = InputKind.Secret,
+                Label = context.Config.RequireString("label"),
+                Message = context.Config.GetString("message"),
+                SubmitLabel = InputFields.ButtonText(context),
+            }));
+}

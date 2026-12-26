@@ -14,8 +14,25 @@ internal sealed class StepContext : IStepContext
     public required ISourceAccess Source { get; init; }
     public required IDeploymentAccess Deployments { get; init; }
     public required IFileAccess Files { get; init; }
+    public required ISecretAccess Secrets { get; init; }
 
     public void Log(string message) => Logger(message);
+}
+
+internal sealed class SecretAccess(Guid runId, RunSecrets secrets) : ISecretAccess
+{
+    private const string Marker = "secret";
+
+    public System.Text.Json.Nodes.JsonNode Keep(string value) =>
+        new System.Text.Json.Nodes.JsonObject { [Marker] = secrets.Keep(runId, value) };
+
+    public string Reveal(System.Text.Json.Nodes.JsonNode? reference)
+    {
+        if (reference is not System.Text.Json.Nodes.JsonObject item || item[Marker] is not System.Text.Json.Nodes.JsonValue id)
+            throw new StepFailedException("This needs a secret typed during the run: refer to the step that asks for it.");
+        return secrets.Find(runId, id.ToString())
+               ?? throw new StepFailedException("The secret typed for this run is gone: secrets are kept in memory only, and the server restarted since. Start the operation again.");
+    }
 }
 
 /// <summary>Binds the project's configured source to whichever provider implements it.</summary>
@@ -208,6 +225,73 @@ internal sealed class DeploymentAccess(
     {
         var environment = Environment(environmentId);
         return await FileSource(environment).OpenFileAsync(await ContextAsync(environment, ct), file, ct);
+    }
+
+    private IPublishProvider Publisher(DeploymentEnvironment environment) =>
+        registry.FindPublish(environment.TargetTypeKey)
+        ?? throw new StepFailedException($"'{environment.Name}' is not something that builds and publishes a commit itself. Use 'Deploy to environment' for it.");
+
+    public async Task<IReadOnlyList<PublishVersion>> ListVersionsAsync(Guid environmentId, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        return await Publisher(environment).ListVersionsAsync(await ContextAsync(environment, ct), ct);
+    }
+
+    public async Task<string?> PublishAsync(Guid environmentId, PublishRequest request, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        var publisher = Publisher(environment);
+        var context = await ContextAsync(environment, ct);
+        var item = request.Item;
+        var record = new DeploymentRecord
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = project.Id,
+            EnvironmentId = environment.Id,
+            RunId = runId,
+            ItemKind = item.Kind,
+            ItemId = item.Id,
+            ItemLabel = item.Label,
+            ItemJson = CoreJson.Write(item),
+            ArtifactName = request.Version,
+            Status = DeploymentStatus.InProgress,
+            StartedAt = DateTime.UtcNow,
+        };
+        db.Deployments.Add(record);
+        await db.SaveChangesAsync(ct);
+
+        DeploymentOutcome outcome;
+        var gate = locks.For(environment.Id);
+        var held = false;
+        try
+        {
+            if (!gate.Wait(0, ct))
+            {
+                log($"Waiting for another deployment to '{environment.Name}' to finish.");
+                await gate.WaitAsync(ct);
+            }
+            held = true;
+            log($"Asking '{environment.Name}' (through '{environment.HostingConnection!.Name}') to build and publish '{item.Label}'.");
+            outcome = await publisher.PublishAsync(context, request, log, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            await FinishAsync(record, false, "Cancelled.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            outcome = new DeploymentOutcome(false, ex.Message);
+        }
+        finally
+        {
+            if (held) gate.Release();
+        }
+
+        await FinishAsync(record, outcome.Succeeded, outcome.Message);
+        if (!outcome.Succeeded)
+            throw new StepFailedException($"Publishing to '{environment.Name}' failed: {outcome.Message ?? "no reason given."}");
+        return outcome.Message;
     }
 
     public Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct)

@@ -31,6 +31,46 @@
 
 <Errors Messages="_errors" />
 
+@if (_project.Approval is { Pending: true } waiting)
+{
+    <div class="prompt approval">
+        <label>Changes to this project are waiting for approval</label>
+        <p>
+            @if (!string.IsNullOrEmpty(waiting.ChangedBy))
+            {
+                <span>@waiting.ChangedBy, who may not run operations, changed it on @Format.When(waiting.ChangedAt). </span>
+            }
+            Until someone who may run operations approves or rejects this, the operations it touches cannot be started
+            and nothing in the project can be edited. Deployer worked out what there is to
+            approve@(waiting.ApprovedBy is null ? "" : $", compared with what {waiting.ApprovedBy} approved on {Format.When(waiting.ApprovedAt)}"):
+        </p>
+        <ul class="approval-changes">
+            @foreach (var change in waiting.Changes)
+            {
+                <li>@change</li>
+            }
+        </ul>
+        @if (Session.Can(ApiScopes.RunsWrite))
+        {
+            <div class="actions">
+                <button class="primary" disabled="@_busy" @onclick="() => Decide(true)">Approve these changes</button>
+                @if (waiting.CanReject)
+                {
+                    <button class="danger" disabled="@_busy" @onclick="() => Decide(false)">Reject: put back what was approved</button>
+                }
+            </div>
+            @if (!waiting.CanReject)
+            {
+                <p class="muted">Nothing in this project was approved before, so there is nothing to go back to: approve it, or change or delete the project.</p>
+            }
+        }
+        else
+        {
+            <p class="muted">You may not run operations, so you cannot approve or reject this.</p>
+        }
+    </div>
+}
+
 @if (_status.Count > 0)
 {
     <div class="env-row">
@@ -76,39 +116,15 @@ else
         {
             <button role="tab" aria-selected="@(operation == _selected ? "true" : "false")"
                     class="@(operation == _selected ? "tab selected" : "tab")" @onclick="() => _selected = operation">
-                @operation.Name@(operation.ScheduleApproval is { Pending: true } ? " (schedule waiting)" : "")
+                @operation.Name@(operation.Waiting ? " (waiting for approval)" : "")
             </button>
         }
     </div>
     @if (_selected is not null)
     {
-        @if (_selected.Schedule is { Enabled: true } schedule && _selected.ScheduleApproval is { Pending: true } waiting)
+        @if (_selected.Waiting)
         {
-            <div class="prompt approval">
-                <label>The schedule of this operation is waiting for approval</label>
-                <p>
-                    It is set to run @Describe(schedule), but it starts nothing until someone who may run operations approves it.
-                    @(string.IsNullOrEmpty(waiting.RequestedBy) ? "It was changed on" : $"{waiting.RequestedBy}, who may not run operations, changed it on") @Format.When(waiting.RequestedAt).
-                    Deployer compared it with what was last approved@(waiting.ApprovedBy is null ? "" : $" (by {waiting.ApprovedBy}, {Format.When(waiting.ApprovedAt)})"):
-                </p>
-                <ul class="approval-changes">
-                    @foreach (var change in waiting.Changes)
-                    {
-                        <li>@change</li>
-                    }
-                </ul>
-                @if (Session.Can(ApiScopes.RunsWrite))
-                {
-                    <div class="actions">
-                        <button class="primary" disabled="@_busy" @onclick="() => Decide(_selected, approve: true)">Approve: let it run on this schedule</button>
-                        <button class="danger" disabled="@_busy" @onclick="() => Decide(_selected, approve: false)">Reject: turn the schedule off</button>
-                    </div>
-                }
-                else
-                {
-                    <p class="muted">You may not run operations, so you cannot approve this.</p>
-                }
-            </div>
+            <p class="hint">This operation cannot be started until the changes above are approved or rejected.</p>
         }
         else if (_selected.Schedule is { Enabled: true } running)
         {
@@ -156,24 +172,24 @@ else
 
     private bool _busy;
 
-    /// <summary>Approves or rejects the waiting schedule exactly as it is shown; the server refuses if it changed meanwhile.</summary>
-    private async Task Decide(OperationDto operation, bool approve)
+    /// <summary>Approves the waiting changes exactly as they are shown (the server refuses if they changed meanwhile), or rejects them.</summary>
+    private async Task Decide(bool approve)
     {
+        var selected = _selected?.Id;
         _busy = true;
         _errors = null;
         try
         {
-            _project = approve
-                ? await Api.ApproveScheduleAsync(operation.Id, operation.ScheduleApproval?.Version ?? "")
-                : await Api.RejectScheduleAsync(operation.Id);
+            _project = approve ? await Api.ApproveProjectAsync(Id, _project?.Approval?.Version ?? "") : await Api.RejectProjectAsync(Id);
         }
         catch (ApiException ex)
         {
             _errors = ex.Errors;
             try { _project = await Api.ProjectAsync(Id); } catch (ApiException) { }
         }
-        _selected = _project?.Operations.FirstOrDefault(o => o.Id == operation.Id) ?? _project?.Operations.FirstOrDefault();
+        _selected = _project?.Operations.FirstOrDefault(o => o.Id == selected) ?? _project?.Operations.FirstOrDefault();
         _busy = false;
+        await LoadStatus();
     }
 
     private async Task LoadStatus()

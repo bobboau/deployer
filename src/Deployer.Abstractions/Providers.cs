@@ -119,6 +119,33 @@ public interface IExportProvider
     Task ExportAsync(DeploymentContext context, string filePath, Action<string> log, CancellationToken ct);
 }
 
+/// <summary>
+/// Optional second half of a target type: it builds what it publishes itself, from a commit, instead of
+/// being handed a finished package (an app store that builds and signs on a machine of its own, for
+/// example). Registered beside the <see cref="IDeploymentProvider"/> with the same key. Deployer only says
+/// which commit, as which version, and passes on a secret typed for the run when the target needs one; how
+/// it is built, checked and signed is the target's business, and Deployer never holds the result.
+/// </summary>
+public interface IPublishProvider
+{
+    /// <summary>The key of the target type this publishes to.</summary>
+    string TargetTypeKey { get; }
+
+    /// <summary>The versions the next release can be given, for someone to choose from. Empty when the target decides alone.</summary>
+    Task<IReadOnlyList<PublishVersion>> ListVersionsAsync(DeploymentContext context, CancellationToken ct);
+
+    /// <param name="log">Call with progress lines; they appear in the run log. Call it from the awaiting flow only.</param>
+    Task<DeploymentOutcome> PublishAsync(DeploymentContext context, PublishRequest request, Action<string> log, CancellationToken ct);
+}
+
+/// <param name="Id">What is handed back in <see cref="PublishRequest.Version"/> when this one is chosen.</param>
+public sealed record PublishVersion(string Id, string Label, string? Description = null);
+
+/// <param name="Item">What to publish; its commit is what gets built.</param>
+/// <param name="Version">The <see cref="PublishVersion.Id"/> that was chosen, if any.</param>
+/// <param name="Secret">A secret typed for this run (a signing password, say), if the operation asks for one. Never log or store it.</param>
+public sealed record PublishRequest(SourceItem Item, string? Version, string? Secret);
+
 /// <summary>A file held by an environment: its path there (folders separated by /), size and time.</summary>
 public sealed record RemoteFile(string Path, long Size, DateTime? ModifiedUtc);
 

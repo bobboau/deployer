@@ -9,7 +9,7 @@ namespace Deployer.Core;
 /// Connections to hosting services. A connection belongs to no project: it is set up once (account-level
 /// settings plus a credential) and any number of environments, in any projects, deploy through it.
 /// </summary>
-public sealed class HostingConnectionService(DeployerDbContext db, ProviderRegistry registry, CredentialService credentials)
+public sealed class HostingConnectionService(DeployerDbContext db, ProviderRegistry registry, CredentialService credentials, ApprovalService approvals)
 {
     public async Task<List<HostingConnectionDto>> ListAsync(CancellationToken ct)
     {
@@ -26,8 +26,13 @@ public sealed class HostingConnectionService(DeployerDbContext db, ProviderRegis
         return ToDto(entity, await db.Environments.CountAsync(e => e.HostingConnectionId == id, ct));
     }
 
-    public async Task<HostingConnectionDto> SaveAsync(Guid? id, HostingConnectionDto dto, CancellationToken ct)
+    /// <param name="editor">
+    /// Who is saving. A connection decides where the projects that use it deploy, so a change by someone who
+    /// may not run operations makes those projects wait for approval. Null: the server itself.
+    /// </param>
+    public async Task<HostingConnectionDto> SaveAsync(Guid? id, HostingConnectionDto dto, CancellationToken ct, Editor? editor = null)
     {
+        if (id is { } existing) await approvals.EnsureConnectionOpenAsync(existing, ct);
         var provider = registry.FindHosting(dto.ProviderKey)?.Descriptor
                        ?? throw new ValidationFailedException("Choose a hosting provider.");
 
@@ -67,6 +72,7 @@ public sealed class HostingConnectionService(DeployerDbContext db, ProviderRegis
             .ToDictionary(f => f.Key, f => dto.Config[f.Key]?.Trim()));
         entity.CredentialId = dto.CredentialId;
         entity.UpdatedAt = DateTime.UtcNow;
+        if (id is not null) await approvals.ReviewConnectionAsync(entity.Id, editor ?? Editor.System, ct);
         await db.SaveChangesAsync(ct);
         return await GetAsync(entity.Id, ct);
     }
@@ -77,6 +83,7 @@ public sealed class HostingConnectionService(DeployerDbContext db, ProviderRegis
         var users = await db.Projects.Where(p => p.Environments.Any(e => e.HostingConnectionId == id)).Select(p => p.Name).ToListAsync(ct);
         if (users.Count > 0)
             throw new ValidationFailedException($"This connection is used by environments of: {string.Join(", ", users)}.");
+        await approvals.EnsureConnectionNotNeededAsync(id, ct);
         db.HostingConnections.Remove(entity);
         await db.SaveChangesAsync(ct);
     }

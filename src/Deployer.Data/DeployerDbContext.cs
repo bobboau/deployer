@@ -131,6 +131,8 @@ public class DeployerDbContext(DbContextOptions<DeployerDbContext> options)
         });
 
         model.Entity<OperationRun>().Property(x => x.StartedBy).HasMaxLength(name);
+        model.Entity<Project>().Property(x => x.ApprovedBy).HasMaxLength(name);
+        model.Entity<Project>().Property(x => x.ChangedBy).HasMaxLength(name);
         model.Entity<Operation>().Property(x => x.ScheduleApprovedBy).HasMaxLength(name);
         model.Entity<Operation>().Property(x => x.ScheduleRequestedBy).HasMaxLength(name);
 

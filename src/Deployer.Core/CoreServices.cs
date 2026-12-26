@@ -16,6 +16,7 @@ public static class CoreServices
         services.AddSingleton<ProviderRegistry>();
         services.AddSingleton<RunQueue>();
         services.AddSingleton<RunCancellation>();
+        services.AddSingleton<RunSecrets>();
         services.AddSingleton<EnvironmentLocks>();
         services.AddSingleton<RunLog>();
         services.AddOptions<FileAreaOptions>();
@@ -24,6 +25,7 @@ public static class CoreServices
         services.AddHostedService<ScheduleWorker>();
 
         services.AddScoped<CredentialService>();
+        services.AddScoped<ApprovalService>();
         services.AddScoped<ProjectService>();
         services.AddScoped<HostingConnectionService>();
         services.AddScoped<LookupService>();
@@ -40,9 +42,12 @@ public static class CoreServices
         services.AddSingleton<IOperationStep, ListMergesStep>();
         services.AddSingleton<IOperationStep, SelectStep>();
         services.AddSingleton<IOperationStep, ConfirmStep>();
+        services.AddSingleton<IOperationStep, SecretStep>();
         services.AddSingleton<IOperationStep, DeployArtifactStep>();
         services.AddSingleton<IOperationStep, RequireDeployedStep>();
         services.AddSingleton<IOperationStep, ListDeployedStep>();
+        services.AddSingleton<IOperationStep, ListPublishVersionsStep>();
+        services.AddSingleton<IOperationStep, PublishCommitStep>();
         services.AddSingleton<IOperationStep, ExportToFileStep>();
         services.AddSingleton<IOperationStep, DownloadNewFilesStep>();
         services.AddSingleton<IOperationStep, CopyFileStep>();
