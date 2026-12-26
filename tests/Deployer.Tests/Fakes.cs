@@ -49,6 +49,11 @@ public sealed class FakeSource : ISourceProvider
     public Task<IReadOnlyList<SourceItem>> ListTagsAsync(ProviderContext context, SourceQuery query, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<SourceItem>>([]);
 
+    public List<SourceItem> Merges { get; } = [];
+
+    public Task<IReadOnlyList<SourceItem>> ListMergesAsync(ProviderContext context, SourceQuery query, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<SourceItem>>([.. Merges.Where(m => query.Branch is null || m.Branch == query.Branch)]);
+
     public Task<Stream> OpenArtifactAsync(ProviderContext context, SourceArtifact artifact, CancellationToken ct) =>
         Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes($"contents of {artifact.Id}")));
 

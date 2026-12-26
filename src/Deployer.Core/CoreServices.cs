@@ -37,6 +37,7 @@ public static class CoreServices
         services.AddSingleton<IOperationStep, ListReleasesStep>();
         services.AddSingleton<IOperationStep, ListBuildsStep>();
         services.AddSingleton<IOperationStep, ListTagsStep>();
+        services.AddSingleton<IOperationStep, ListMergesStep>();
         services.AddSingleton<IOperationStep, SelectStep>();
         services.AddSingleton<IOperationStep, ConfirmStep>();
         services.AddSingleton<IOperationStep, DeployArtifactStep>();

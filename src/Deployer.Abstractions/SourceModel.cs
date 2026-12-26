@@ -1,7 +1,7 @@
 namespace Deployer.Abstractions;
 
 /// <summary>
-/// Something a source provider can list: a release, a build or a tag. One provider-neutral shape, so
+/// Something a source provider can list: a release, a build, a tag or a merged change. One provider-neutral shape, so
 /// operation steps (select, deploy, gate) work the same whatever produced the item.
 /// </summary>
 public sealed record SourceItem
@@ -28,6 +28,8 @@ public static class SourceItemKinds
     public const string Release = "release";
     public const string Build = "build";
     public const string Tag = "tag";
+    /// <summary>A change that was reviewed and merged (a pull request or merge request, as hosts call it).</summary>
+    public const string Merge = "merge";
 }
 
 /// <summary>A downloadable file attached to a <see cref="SourceItem"/>.</summary>

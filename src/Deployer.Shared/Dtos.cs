@@ -76,6 +76,36 @@ public sealed class OperationDto
 
     /// <summary>When the operation starts by itself. Null: only when someone starts it.</summary>
     public ScheduleDto? Schedule { get; set; }
+
+    /// <summary>Whether the schedule may run. Set by the server; ignored when saving. Null without a schedule that is on.</summary>
+    public ScheduleApprovalDto? ScheduleApproval { get; set; }
+}
+
+/// <summary>
+/// A schedule starts runs only as long as what it does (the schedule, the operation's steps, the project's
+/// source and environments) is what someone who may run operations saved or approved. When someone without
+/// that permission changes any of it, the schedule waits here until it is approved or rejected.
+/// </summary>
+public sealed class ScheduleApprovalDto
+{
+    /// <summary>True while the schedule waits for approval and starts nothing.</summary>
+    public bool Pending { get; set; }
+
+    /// <summary>What differs from what was last approved, one sentence each, worked out by the server.</summary>
+    public List<string> Changes { get; set; } = [];
+
+    /// <summary>Names the exact state that waits. Send it back when approving, so that nothing unseen is approved.</summary>
+    public string? Version { get; set; }
+    public string? RequestedBy { get; set; }
+    public DateTime? RequestedAt { get; set; }
+    public string? ApprovedBy { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+}
+
+public sealed class ApproveScheduleRequest
+{
+    /// <summary><see cref="ScheduleApprovalDto.Version"/> of what the approver looked at.</summary>
+    public string Version { get; set; } = "";
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<ScheduleKind>))]

@@ -245,3 +245,8 @@ table.table + .page-head { margin-top: 2.25rem; }
 .md-toolbar-end { margin-left: auto; }
 .md-editor textarea { display: block; width: 100%; max-width: none; box-sizing: border-box; border: 0; border-radius: 0; font-family: ui-monospace, monospace; font-size: .9rem; resize: vertical; }
 .md-preview { padding: .6rem .8rem; min-height: 6rem; background: var(--surface); }
+
+/* A schedule waiting for approval: the changes are the thing to read. */
+.approval p { margin: .2rem 0 .5rem; max-width: 80ch; }
+.approval-changes { margin: 0 0 .8rem; padding-left: 1.2rem; }
+.approval-changes li { margin: .2rem 0; }

@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch Deployer's hand-off folder '%i' for packages to install
+
+[Path]
+PathExistsGlob=/var/lib/deployer-handoff/%i/incoming/*.json
+
+[Install]
+WantedBy=multi-user.target

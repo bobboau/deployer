@@ -16,6 +16,8 @@
     <ProjectReference Include="..\Deployer.Providers.GitHub\Deployer.Providers.GitHub.csproj" />
     <ProjectReference Include="..\Deployer.Providers.Azure\Deployer.Providers.Azure.csproj" />
     <ProjectReference Include="..\Deployer.Providers.SqlServer\Deployer.Providers.SqlServer.csproj" />
+    <ProjectReference Include="..\Deployer.Providers.Forgejo\Deployer.Providers.Forgejo.csproj" />
+    <ProjectReference Include="..\Deployer.Providers.HandOff\Deployer.Providers.HandOff.csproj" />
   </ItemGroup>
 
 </Project>

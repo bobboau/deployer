@@ -80,8 +80,22 @@ public class Operation
     /// <summary>The operation's schedule (a ScheduleDto) as JSON; null when it only starts by hand.</summary>
     public string? ScheduleJson { get; set; }
 
-    /// <summary>When the schedule starts it next (UTC); null when there is no enabled schedule.</summary>
+    /// <summary>When the schedule starts it next (UTC); null when there is no enabled schedule, or it waits for approval.</summary>
     public DateTime? NextRunAt { get; set; }
+
+    /// <summary>
+    /// What a scheduled start does (schedule, steps, source, environments) as someone who may run operations
+    /// last saw it, as JSON; null when nobody who may has saved or approved it yet.
+    /// </summary>
+    public string? ScheduleApprovedJson { get; set; }
+    public string? ScheduleApprovedBy { get; set; }
+    public DateTime? ScheduleApprovedAt { get; set; }
+
+    /// <summary>True while the schedule is on but differs from what was approved: it starts nothing until approved.</summary>
+    public bool SchedulePending { get; set; }
+    /// <summary>Who made the change that is waiting, and when.</summary>
+    public string? ScheduleRequestedBy { get; set; }
+    public DateTime? ScheduleRequestedAt { get; set; }
 }
 
 public class OperationRun

@@ -33,6 +33,8 @@ install -d -o root -g root -m 755 /opt/deployer
 install -d -o root -g deployer -m 750 /etc/deployer
 install -d -o deployer -g deployer -m 750 /var/lib/deployer
 install -d -o deployer -g deployer -m 700 /var/lib/deployer/keys
+# Where receivers set up with handoff/install.sh get their packages; empty until one is installed.
+install -d -o root -g root -m 755 /var/lib/deployer-handoff
 
 if [ ! -f "$env_file" ]; then
   echo "Creating the database and $env_file..."
@@ -66,6 +68,12 @@ systemctl stop deployer.service 2>/dev/null || true
 rm -rf /opt/deployer/app.old
 [ -d /opt/deployer/app ] && mv /opt/deployer/app /opt/deployer/app.old
 mv /opt/deployer/app.new /opt/deployer/app
+# The hand-off installer stays on the server, for setting up receivers later (see deploy/README.md).
+if [ -d "$here/handoff" ]; then
+  rm -rf /opt/deployer/handoff
+  cp -r "$here/handoff" /opt/deployer/handoff
+  chown -R root:root /opt/deployer/handoff; chmod -R u=rwX,go=rX /opt/deployer/handoff
+fi
 systemctl enable --quiet deployer.service
 systemctl start deployer.service
 

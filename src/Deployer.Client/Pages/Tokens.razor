@@ -6,6 +6,10 @@
 
 <div class="page-head">
     <h1>Access tokens</h1>
+    @if (_me is not null && !_adding && _editing is null)
+    {
+        <button class="primary" @onclick="StartAdding">Add token</button>
+    }
 </div>
 
 <p class="hint">
@@ -25,42 +29,56 @@
     </div>
 }
 
-@if (_me is not null)
+@if (_me is not null && (_adding || _editing is not null))
 {
     <section class="card">
-        <h2>New token</h2>
+        <h2>@(_editing is null ? "New token" : $"Change token \"{_editing.Name}\"")</h2>
         <div class="field">
             <label for="token-name">Name *</label>
             <input id="token-name" type="text" @bind="_request.Name" placeholder="Who or what will use it" />
         </div>
-        @if (_users is not null)
+        @if (_editing is not null)
         {
+            <p class="hint">
+                Acts as <strong>@_editing.UserName</strong>. The token itself (<code>@_editing.Prefix…</code>) stays the same, so
+                whatever uses it keeps working, with the new limits from its next call on.
+            </p>
+        }
+        else
+        {
+            @if (_users is not null)
+            {
+                <div class="field">
+                    <label for="token-user">Acts as</label>
+                    <Combo Id="token-user" Value="@_request.UserId?.ToString()" AllowFreeText="false" Placeholder="@(_me.UserId is null ? "Choose a user…" : "Yourself")"
+                           Options="@([.. _users.Where(u => !u.IsDisabled).Select(u => new FieldOption(u.Id.ToString(), u.UserName, u.DisplayName))])"
+                           Changed="option => _request.UserId = Guid.TryParse(option.Value, out var id) ? id : null" />
+                    <small>The token can never do more than this user can.</small>
+                </div>
+            }
             <div class="field">
-                <label for="token-user">Acts as</label>
-                <Combo Id="token-user" Value="@_request.UserId?.ToString()" AllowFreeText="false" Placeholder="@(_me.UserId is null ? "Choose a user…" : "Yourself")"
-                       Options="@([.. _users.Where(u => !u.IsDisabled).Select(u => new FieldOption(u.Id.ToString(), u.UserName, u.DisplayName))])"
-                       Changed="option => _request.UserId = Guid.TryParse(option.Value, out var id) ? id : null" />
-                <small>The token can never do more than this user can.</small>
+                <label for="token-days">Expires after (days)</label>
+                <input id="token-days" type="number" class="narrow" @bind="_request.ExpiresInDays" placeholder="never" />
             </div>
         }
-        <div class="field">
-            <label for="token-days">Expires after (days)</label>
-            <input id="token-days" type="number" class="narrow" @bind="_request.ExpiresInDays" placeholder="never" />
-        </div>
         <fieldset>
             <legend>Limited to *</legend>
-            @foreach (var scope in _me.KnownScopes.Where(k => ApiScopes.Grants(_me.Scopes, k.Key) && (k.Key != ApiScopes.All || _me.Scopes.Contains(ApiScopes.All))))
+            @{ var everything = _request.Scopes.Contains(ApiScopes.All); }
+            @foreach (var scope in _me.KnownScopes.Where(Offered))
             {
                 var id = $"scope-{scope.Key}";
+                var all = scope.Key == ApiScopes.All;
                 <div class="field field-check">
-                    <input id="@id" type="checkbox" checked="@_request.Scopes.Contains(scope.Key)" @onchange="e => Toggle(scope.Key, e)" />
-                    <label for="@id">@(scope.Key == ApiScopes.All ? "Everything the user can do" : scope.Label)</label>
-                    <small>@scope.Description <code>@scope.Key</code></small>
+                    <input id="@id" type="checkbox" checked="@(everything || _request.Scopes.Contains(scope.Key))" disabled="@(everything && !all)"
+                           @onchange="e => Toggle(scope.Key, e)" />
+                    <label for="@id">@(all ? "Everything the user can do" : scope.Label)</label>
+                    <small>@(all ? "Follows the user's roles: when those change, so does this token." : scope.Description) <code>@scope.Key</code></small>
                 </div>
             }
         </fieldset>
         <div class="actions">
-            <button class="primary" disabled="@_busy" @onclick="Create">Create token</button>
+            <button class="primary" disabled="@_busy" @onclick="Save">@(_editing is null ? "Create token" : "Save changes")</button>
+            <button disabled="@_busy" @onclick="CloseForm">Cancel</button>
         </div>
     </section>
 }
@@ -97,6 +115,7 @@
                         }
                         else
                         {
+                            <button @onclick="() => StartEditing(token)">Edit</button>
                             <button class="danger" @onclick="() => Revoke(token)">Revoke</button>
                         }
                     </td>
@@ -104,6 +123,10 @@
             }
         </tbody>
     </table>
+}
+else if (_tokens is not null)
+{
+    <p class="muted">There are no access tokens yet.</p>
 }
 
 @code {
@@ -113,14 +136,16 @@
     private CreatedTokenDto? _created;
     private IReadOnlyList<string>? _errors;
     private List<UserDto>? _users;
-    private bool _busy, _everyones;
+    private bool _busy, _everyones, _adding;
+    private ApiTokenDto? _editing;
 
     protected override Task OnInitializedAsync() => Guard(async () =>
     {
         _me = await Api.MeAsync();
         // Those who manage users may make tokens for others and see everyone's.
         if (ApiScopes.Grants(_me.Scopes, ApiScopes.UsersManage)) _users = await Api.UsersAsync();
-        _everyones = _me.UserId is null;
+        // Whoever may see everyone's tokens sees them all to begin with.
+        _everyones = _users is not null || _me.UserId is null;
         _tokens = await Api.TokensAsync(_everyones);
     });
 
@@ -130,16 +155,56 @@
         _tokens = await Api.TokensAsync(_everyones);
     });
 
+    /// <summary>
+    /// The permissions the form offers: those the signed-in user holds (nobody can hand out more), plus
+    /// whatever the token being changed already has, so that it can be seen and taken away.
+    /// </summary>
+    private bool Offered(ScopeInfo scope)
+    {
+        if (_editing is not null && _editing.Scopes.Contains(scope.Key)) return true;
+        return scope.Key == ApiScopes.All ? _me!.Scopes.Contains(ApiScopes.All) : ApiScopes.Grants(_me!.Scopes, scope.Key);
+    }
+
+    private void StartAdding()
+    {
+        _editing = null;
+        _request = new();
+        _errors = null;
+        _adding = true;
+    }
+
+    private void StartEditing(ApiTokenDto token)
+    {
+        _adding = false;
+        _errors = null;
+        _editing = token;
+        _request = new() { Name = token.Name, Scopes = [.. token.Scopes] };
+    }
+
+    private void CloseForm()
+    {
+        _adding = false;
+        _editing = null;
+        _request = new();
+        _errors = null;
+    }
+
     private void Toggle(string scope, ChangeEventArgs e)
     {
-        if (e.Value is true) _request.Scopes.Add(scope);
+        if (e.Value is true)
+        {
+            if (!_request.Scopes.Contains(scope)) _request.Scopes.Add(scope);
+        }
         else _request.Scopes.Remove(scope);
     }
 
-    private Task Create() => Guard(async () =>
+    private Task Save() => Guard(async () =>
     {
-        _created = await Api.CreateTokenAsync(_request);
-        _request = new();
+        if (_editing is { } token)
+            await Api.UpdateTokenAsync(token.Id, new UpdateTokenRequest { Name = _request.Name, Scopes = _request.Scopes });
+        else
+            _created = await Api.CreateTokenAsync(_request);
+        CloseForm();
         _tokens = await Api.TokensAsync(_everyones);
     });
 

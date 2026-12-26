@@ -254,7 +254,27 @@ namespace Deployer.Data.Sqlite.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("ScheduleApprovedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScheduleApprovedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScheduleApprovedJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ScheduleJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("SchedulePending")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ScheduleRequestedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScheduleRequestedBy")
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<int>("SortOrder")

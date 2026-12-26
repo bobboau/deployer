@@ -95,6 +95,7 @@ public interface ISourceAccess
     Task<IReadOnlyList<SourceItem>> ListReleasesAsync(SourceQuery query, CancellationToken ct);
     Task<IReadOnlyList<SourceItem>> ListBuildsAsync(SourceQuery query, CancellationToken ct);
     Task<IReadOnlyList<SourceItem>> ListTagsAsync(SourceQuery query, CancellationToken ct);
+    Task<IReadOnlyList<SourceItem>> ListMergesAsync(SourceQuery query, CancellationToken ct);
     Task<IReadOnlyList<FieldOption>> ListBranchesAsync(CancellationToken ct);
 }
 

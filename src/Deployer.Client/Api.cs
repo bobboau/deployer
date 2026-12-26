@@ -45,6 +45,9 @@ public sealed class Api(HttpClient http, Session session)
     public Task DeleteCredentialAsync(Guid id) => Send(HttpMethod.Delete, $"api/credentials/{id}");
 
     public Task<RunDto> StartRunAsync(Guid operationId) => Send<RunDto>(HttpMethod.Post, $"api/operations/{operationId}/runs");
+    public Task<ProjectDto> ApproveScheduleAsync(Guid operationId, string version) =>
+        Send<ProjectDto>(HttpMethod.Post, $"api/operations/{operationId}/schedule/approve", new ApproveScheduleRequest { Version = version });
+    public Task<ProjectDto> RejectScheduleAsync(Guid operationId) => Send<ProjectDto>(HttpMethod.Post, $"api/operations/{operationId}/schedule/reject");
     public Task<List<RunSummaryDto>> RunsAsync(Guid operationId) => Get<List<RunSummaryDto>>($"api/operations/{operationId}/runs");
     public Task<RunDto> RunAsync(Guid id) => Get<RunDto>($"api/runs/{id}");
     public Task<RunDto> SubmitInputAsync(Guid id, string value) => Send<RunDto>(HttpMethod.Post, $"api/runs/{id}/input", new SubmitInputRequest { Value = value });
@@ -59,6 +62,7 @@ public sealed class Api(HttpClient http, Session session)
 
     public Task<List<ApiTokenDto>> TokensAsync(bool everyones = false) => Get<List<ApiTokenDto>>(everyones ? "api/tokens?all=true" : "api/tokens");
     public Task<CreatedTokenDto> CreateTokenAsync(CreateTokenRequest request) => Send<CreatedTokenDto>(HttpMethod.Post, "api/tokens", request);
+    public Task<ApiTokenDto> UpdateTokenAsync(Guid id, UpdateTokenRequest request) => Send<ApiTokenDto>(HttpMethod.Put, $"api/tokens/{id}", request);
     public Task RevokeTokenAsync(Guid id) => Send(HttpMethod.Delete, $"api/tokens/{id}");
 
     public Task<List<UserDto>> UsersAsync() => Get<List<UserDto>>("api/users");

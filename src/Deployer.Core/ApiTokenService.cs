@@ -35,16 +35,8 @@ public sealed class ApiTokenService(DeployerDbContext db)
     /// <param name="callerScopes">What the caller may do. A token can never be given more than its creator has.</param>
     public async Task<CreatedTokenDto> CreateAsync(CreateTokenRequest request, Guid? callerUserId, IReadOnlyCollection<string> callerScopes, CancellationToken ct)
     {
-        var scopes = request.Scopes.Select(s => s.Trim()).Where(s => s.Length > 0).Distinct().ToList();
         var errors = new List<string>();
         if (string.IsNullOrWhiteSpace(request.Name)) errors.Add("Name is required.");
-        if (scopes.Count == 0) errors.Add("Choose at least one permission.");
-        foreach (var scope in scopes)
-        {
-            if (ApiScopes.Known.All(k => k.Key != scope)) errors.Add($"'{scope}' is not a permission.");
-            else if (!ApiScopes.Grants(callerScopes, scope) || (scope == ApiScopes.All && !callerScopes.Contains(ApiScopes.All)))
-                errors.Add($"You cannot grant '{scope}' because you do not hold it yourself.");
-        }
         if (request.ExpiresInDays is <= 0) errors.Add("Expiry must be at least one day.");
 
         var ownerId = request.UserId ?? callerUserId;
@@ -52,8 +44,9 @@ public sealed class ApiTokenService(DeployerDbContext db)
         if (ownerId is null) errors.Add("Choose the user this token will act as.");
         else if (ownerId != callerUserId && !ApiScopes.Grants(callerScopes, ApiScopes.UsersManage))
             errors.Add("Creating a token for another user needs the permission to manage users.");
-        else if ((owner = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == ownerId, ct)) is null)
+        else if ((owner = await db.Users.AsNoTracking().WithRoles().FirstOrDefaultAsync(u => u.Id == ownerId, ct)) is null)
             errors.Add("The user for this token does not exist.");
+        var scopes = CheckScopes(request.Scopes, [], callerScopes, errors);
         if (errors.Count > 0) throw new ValidationFailedException(errors);
 
         var (token, secret) = New(owner!.Id, request.Name.Trim(), string.Join(' ', scopes),
@@ -61,6 +54,51 @@ public sealed class ApiTokenService(DeployerDbContext db)
         db.ApiTokens.Add(token);
         await db.SaveChangesAsync(ct);
         return new CreatedTokenDto { Token = ToDto(token, owner.UserName), Secret = secret };
+    }
+
+    /// <summary>
+    /// Renames a token or changes what it is limited to. The secret stays the same, so whatever uses the
+    /// token keeps working, with the new limits from its next call on.
+    /// </summary>
+    /// <param name="onlyIfOwnedBy">When set, a token of any other user is treated as not existing.</param>
+    public async Task<ApiTokenDto> UpdateAsync(Guid id, UpdateTokenRequest request, Guid? onlyIfOwnedBy, IReadOnlyCollection<string> callerScopes, CancellationToken ct)
+    {
+        var token = await db.ApiTokens.FirstOrDefaultAsync(
+                        t => t.Id == id && !t.IsSession && t.UserId != null && (onlyIfOwnedBy == null || t.UserId == onlyIfOwnedBy), ct)
+                    ?? throw new NotFoundException("Token");
+        var owner = await db.Users.AsNoTracking().WithRoles().FirstOrDefaultAsync(u => u.Id == token.UserId, ct);
+        var errors = new List<string>();
+        if (token.RevokedAt is not null) errors.Add("A revoked token cannot be changed.");
+        if (string.IsNullOrWhiteSpace(request.Name)) errors.Add("Name is required.");
+        var scopes = CheckScopes(request.Scopes, AccessRules.Split(token.Scopes), callerScopes, errors);
+        if (errors.Count > 0) throw new ValidationFailedException(errors);
+
+        token.Name = request.Name.Trim();
+        token.Scopes = string.Join(' ', scopes);
+        await db.SaveChangesAsync(ct);
+        return ToDto(token, owner?.UserName ?? "");
+    }
+
+    /// <summary>
+    /// The scopes asked for, cleaned up, with an error for each one the caller may not hand out. A caller
+    /// can add only what they hold themselves; "everything the user can do" only when they may do everything,
+    /// since such a token follows its user's roles from then on. What the token already has may always stay.
+    /// </summary>
+    private static List<string> CheckScopes(
+        IEnumerable<string> requested, IReadOnlyCollection<string> already, IReadOnlyCollection<string> callerScopes, List<string> errors)
+    {
+        var scopes = requested.Select(s => s.Trim()).Where(s => s.Length > 0).Distinct().ToList();
+        if (scopes.Count == 0) errors.Add("Choose at least one permission.");
+        foreach (var scope in scopes.Where(s => !already.Contains(s)))
+        {
+            if (ApiScopes.Known.All(k => k.Key != scope)) errors.Add($"'{scope}' is not a permission.");
+            else if (scope == ApiScopes.All && !callerScopes.Contains(ApiScopes.All))
+                errors.Add("Only someone who may do everything can make a token for everything its user can do.");
+            else if (!ApiScopes.Grants(callerScopes, scope))
+                errors.Add($"You cannot grant '{scope}' because you do not hold it yourself.");
+        }
+        // "Everything" already covers the rest; keeping only it makes the token follow the user's roles.
+        return scopes.Contains(ApiScopes.All) ? [ApiScopes.All] : scopes;
     }
 
     /// <summary>The token a successful sign-in hands to the browser or program.</summary>

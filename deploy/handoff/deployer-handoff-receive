@@ -1,0 +1,400 @@
+#!/usr/bin/python3 -I
+"""Receiver for one of Deployer's hand-off folders. Run by systemd as root when a request appears.
+
+Deployer (an unprivileged service) puts a package and a request in
+<root>/<name>/incoming. This program does the privileged part, with settings
+only root can change (/etc/deployer-handoff/<name>.conf):
+
+    [install]
+    directory = /srv/example            where the package is unpacked (over what is there)
+    user = example                      the account that owns it; unpacking runs as this account
+    strip_components = 1                leading folders to drop from the paths in the package (default 0)
+    after_unpack = ./setup.sh           optional: a command run as the account, in the directory
+    restart = example.service           optional: the systemd unit to restart afterwards
+    healthy_seconds = 10                how long the unit must stay up to count as working (default 10)
+
+Before unpacking, the directory is copied to <directory>.previous. If unpacking,
+the command or the restart fails, or the unit does not stay up, the previous
+copy is put back and the unit restarted again. The answer goes to
+<root>/<name>/done/<id>.json, which Deployer shows in the run's log.
+
+Nothing from Deployer is trusted with root's rights: requests and packages are
+opened without following links, the package is checked against its checksum,
+and unpacking refuses paths that would leave the directory.
+
+    deployer-handoff-receive NAME           handle every waiting request
+    deployer-handoff-receive --check NAME   check the settings and folders, change nothing
+"""
+import configparser
+import fcntl
+import hashlib
+import json
+import os
+import pwd
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import zipfile
+
+ROOT = os.environ.get("DEPLOYER_HANDOFF_ROOT", "/var/lib/deployer-handoff")
+CONFIG = os.environ.get("DEPLOYER_HANDOFF_CONFIG", "/etc/deployer-handoff")
+# Only the tests change these two (to drive a unit of the user's own systemd, without root).
+SYSTEMCTL = os.environ.get("DEPLOYER_HANDOFF_SYSTEMCTL", "/usr/bin/systemctl").split()
+JOURNALCTL = os.environ.get("DEPLOYER_HANDOFF_JOURNALCTL", "/usr/bin/journalctl").split()
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+REQUEST = re.compile(r"^([0-9a-f]{32})\.json$")
+MAX_REQUEST = 64 * 1024
+KEEP_ANSWERS_DAYS = 14
+IS_ROOT = os.geteuid() == 0
+
+
+class Failed(Exception):
+    """A failure whose message is for the person reading the run's log."""
+
+
+def read_settings(name):
+    path = os.path.join(CONFIG, name + ".conf")
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        raise Failed(f"There is no settings file {path}.")
+    if not stat.S_ISREG(info.st_mode):
+        raise Failed(f"{path} is not a plain file.")
+    if IS_ROOT and (info.st_uid != 0 or info.st_mode & 0o022):
+        raise Failed(f"{path} must belong to root and be writable by root only.")
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(path)
+    if not parser.has_section("install"):
+        raise Failed(f"{path} has no [install] section.")
+    section = parser["install"]
+    directory = section.get("directory", "").strip()
+    user = section.get("user", "").strip()
+    if not os.path.isabs(directory) or os.path.normpath(directory) in ("/", ""):
+        raise Failed(f"{path}: 'directory' must be a full path, and not /.")
+    try:
+        account = pwd.getpwnam(user)
+    except KeyError:
+        raise Failed(f"{path}: there is no account '{user}'.")
+    if account.pw_uid == 0:
+        raise Failed(f"{path}: 'user' must not be root.")
+    if not IS_ROOT and account.pw_uid != os.geteuid():
+        raise Failed("Without root, the receiver can only install as the account it runs as.")
+    restart = section.get("restart", "").strip()
+    if restart and not re.match(r"^[A-Za-z0-9@_.:-]+$", restart):
+        raise Failed(f"{path}: 'restart' is not a unit name.")
+    return {
+        "directory": os.path.normpath(directory),
+        "account": account,
+        "strip": section.getint("strip_components", 0),
+        "after": shlex.split(section.get("after_unpack", "")),
+        "restart": restart,
+        "healthy": section.getint("healthy_seconds", 10),
+    }
+
+
+def as_account(account, command, cwd="/", timeout=900):
+    """Runs a command as the installing account, with a plain environment. Returns (ok, output)."""
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": account.pw_dir, "USER": account.pw_name,
+           "LOGNAME": account.pw_name, "LANG": "C.UTF-8"}
+    full = (["/usr/sbin/runuser", "-u", account.pw_name, "--"] if IS_ROOT else []) + list(command)
+    try:
+        done = subprocess.run(full, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=timeout, text=True, errors="replace")
+    except subprocess.TimeoutExpired:
+        return False, f"took longer than {timeout} seconds"
+    except OSError as error:
+        return False, str(error)
+    return done.returncode == 0, done.stdout.strip()
+
+
+def systemctl(*arguments):
+    done = subprocess.run([*SYSTEMCTL, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, errors="replace")
+    return done.returncode == 0, done.stdout.strip()
+
+
+def restart_and_watch(unit, seconds, log):
+    """Restarts the unit and checks that it stays up. Returns True when it does."""
+    ok, output = systemctl("restart", unit)
+    if not ok:
+        log(f"Restarting {unit} failed: {output}")
+        return False
+    for _ in range(max(seconds, 1)):
+        time.sleep(1)
+        active, state = systemctl("is-active", unit)
+        if not active:
+            log(f"{unit} did not stay up (it is '{state}').")
+            done = subprocess.run([*JOURNALCTL, "-u", unit, "-n", "15", "--no-pager", "-o", "cat"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+            for line in done.stdout.strip().splitlines():
+                log("    " + line)
+            return False
+    log(f"{unit} restarted and stayed up for {max(seconds, 1)} seconds.")
+    return True
+
+
+# --- the part that runs as the installing account -----------------------------------------------
+
+def strip(name, count):
+    """The path inside the package with its leading folders dropped; None when nothing is left."""
+    parts = [part for part in name.replace("\\", "/").split("/") if part not in ("", ".")]
+    if ".." in parts:
+        raise Failed(f"The package holds a path that climbs out of its folder: {name}")
+    parts = parts[count:]
+    return "/".join(parts) if parts else None
+
+
+def unpack(package, directory, count):
+    """Unpacks into a staging folder beside the package, then copies it over the directory."""
+    staging = os.path.join(os.path.dirname(package), "unpacked")
+    os.mkdir(staging, 0o700)
+    files = 0
+    if tarfile.is_tarfile(package):
+        with tarfile.open(package) as archive:
+            for member in archive:
+                name = strip(member.name, count)
+                if name is None or member.name == "pax_global_header":
+                    continue
+                if not (member.isreg() or member.isdir() or member.issym()):
+                    continue  # no devices, pipes or hard links
+                member.name = name
+                archive.extract(member, staging, filter="data")  # refuses absolute paths and links that leave
+                files += member.isreg()
+    elif zipfile.is_zipfile(package):
+        with zipfile.ZipFile(package) as archive:
+            for info in archive.infolist():
+                name = strip(info.filename, count)
+                if name is None:
+                    continue
+                target = os.path.join(staging, name)
+                if info.is_dir():
+                    os.makedirs(target, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with archive.open(info) as source, open(target, "wb") as out:
+                    shutil.copyfileobj(source, out)
+                mode = (info.external_attr >> 16) & 0o777
+                if mode:
+                    os.chmod(target, mode & 0o755 | 0o600)
+                files += 1
+    else:
+        raise Failed("The package is neither a tar archive nor a zip.")
+    if files == 0:
+        raise Failed("Nothing in the package is left after dropping the leading folders; it was not installed.")
+    os.makedirs(directory, exist_ok=True)
+    for entry in os.listdir(staging):  # entry by entry: the directory itself keeps its owner's settings
+        source, target = os.path.join(staging, entry), os.path.join(directory, entry)
+        if os.path.isdir(source) and not os.path.islink(source):
+            if os.path.islink(target) or (os.path.exists(target) and not os.path.isdir(target)):
+                os.unlink(target)
+            shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
+        else:
+            if os.path.isdir(target) and not os.path.islink(target):
+                shutil.rmtree(target)
+            elif os.path.lexists(target):
+                os.unlink(target)
+            shutil.copy2(source, target, follow_symlinks=False)
+    shutil.rmtree(staging)
+    return files
+
+
+def account_command(arguments):
+    """Entry point for the steps that are run as the installing account."""
+    action = arguments[0]
+    try:
+        if action == "--unpack":
+            print(unpack(arguments[1], arguments[2], int(arguments[3])))
+        elif action == "--snapshot":
+            directory, previous = arguments[1], arguments[1] + ".previous"
+            shutil.rmtree(previous, ignore_errors=True)
+            if os.path.isdir(directory):
+                shutil.copytree(directory, previous, symlinks=True)
+        elif action == "--put-back":
+            directory, previous = arguments[1], arguments[1] + ".previous"
+            if not os.path.isdir(previous):
+                raise Failed("there is no previous copy to put back")
+            shutil.rmtree(directory, ignore_errors=True)
+            os.rename(previous, directory)
+    except (Failed, OSError, tarfile.TarError, zipfile.BadZipFile) as error:
+        print(error)
+        return 1
+    return 0
+
+
+# --- the part that runs as root -----------------------------------------------------------------
+
+def open_plain(directory_fd, name, limit=None):
+    """Opens a plain file in the incoming folder without following links. Returns a file object."""
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    info = os.fstat(descriptor)
+    if not stat.S_ISREG(info.st_mode) or (limit is not None and info.st_size > limit):
+        os.close(descriptor)
+        raise Failed(f"{name} is not a plain file of an acceptable size.")
+    return os.fdopen(descriptor, "rb")
+
+
+def remove(directory_fd, name):
+    try:
+        os.unlink(name, dir_fd=directory_fd)
+    except FileNotFoundError:
+        pass
+
+
+def install(settings, incoming, request_id, log):
+    """Installs one request. Raises Failed when it could not be installed (after putting things back)."""
+    account, directory = settings["account"], settings["directory"]
+    me = os.path.abspath(__file__)
+    try:
+        with open_plain(incoming, f"{request_id}.json", MAX_REQUEST) as file:
+            request = json.loads(file.read().decode("utf-8"))
+        if not isinstance(request, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as error:
+        raise Failed(f"The request could not be read: {error}")
+    finally:
+        remove(incoming, f"{request_id}.json")
+
+    work = tempfile.mkdtemp(prefix="deployer-handoff-")
+    try:
+        package = os.path.join(work, "package")
+        digest = hashlib.sha256()
+        try:
+            with open_plain(incoming, f"{request_id}.pkg") as source, open(package, "wb") as out:
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(block)
+                    out.write(block)
+        except OSError as error:
+            raise Failed(f"The package could not be read: {error}")
+        finally:
+            remove(incoming, f"{request_id}.pkg")
+        if digest.hexdigest() != str(request.get("sha256", "")).lower():
+            raise Failed("The package does not match the checksum in its request; it was not installed.")
+        log(f"Received '{request.get('label', '?')}' ({request.get('name', 'package')}, "
+            f"{os.path.getsize(package) / 1024:.0f} KB, commit {str(request.get('commit') or '?')[:12]}).")
+        if IS_ROOT:
+            os.chown(package, account.pw_uid, account.pw_gid)
+            os.chown(work, account.pw_uid, account.pw_gid)
+
+        ok, output = as_account(account, [sys.executable, "-I", me, "--snapshot", directory])
+        if not ok:
+            raise Failed(f"The current version could not be copied aside, so nothing was changed: {output}")
+        log(f"Kept the current version as {directory}.previous.")
+
+        problem = None
+        ok, output = as_account(account, [sys.executable, "-I", me, "--unpack", package, directory, str(settings["strip"])])
+        if ok:
+            log(f"Unpacked {output} files into {directory} as {account.pw_name}.")
+        else:
+            problem = f"Unpacking failed: {output}"
+        if problem is None and settings["after"]:
+            ok, output = as_account(account, settings["after"], cwd=directory)
+            for line in output.splitlines()[-20:]:
+                log("    " + line)
+            if ok:
+                log(f"Ran {shlex.join(settings['after'])}.")
+            else:
+                problem = f"{shlex.join(settings['after'])} failed."
+        if problem is None and settings["restart"] and not restart_and_watch(settings["restart"], settings["healthy"], log):
+            problem = f"{settings['restart']} did not come up with the new version."
+        if problem is None:
+            return
+
+        log(problem)
+        ok, output = as_account(account, [sys.executable, "-I", me, "--put-back", directory])
+        if not ok:
+            raise Failed(f"{problem} Putting the previous version back failed too ({output}): "
+                         f"{directory} needs attention on the server.")
+        log("Put the previous version back.")
+        if settings["restart"]:
+            if restart_and_watch(settings["restart"], settings["healthy"], log):
+                raise Failed(f"{problem} The previous version was put back and is running.")
+            raise Failed(f"{problem} The previous version was put back, but {settings['restart']} is not running: "
+                         "it needs attention on the server.")
+        raise Failed(f"{problem} The previous version was put back.")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def answer(done, request_id, ok, message, lines):
+    body = json.dumps({"ok": ok, "message": message, "log": lines, "finishedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=1)
+    partial = os.path.join(done, f".{request_id}.partial")
+    with open(partial, "w", encoding="utf-8") as file:
+        file.write(body)
+    os.chmod(partial, 0o644)
+    os.rename(partial, os.path.join(done, f"{request_id}.json"))
+
+
+def folders(name):
+    base = os.path.join(ROOT, name)
+    incoming, done = os.path.join(base, "incoming"), os.path.join(base, "done")
+    for path in (ROOT, base, done):
+        info = os.lstat(path)
+        if not stat.S_ISDIR(info.st_mode):
+            raise Failed(f"{path} is not a folder.")
+        if IS_ROOT and (info.st_uid != 0 or info.st_mode & 0o022):
+            raise Failed(f"{path} must belong to root and be writable by root only.")
+    return incoming, done
+
+
+def main(arguments):
+    if arguments and arguments[0] in ("--unpack", "--snapshot", "--put-back"):
+        return account_command(arguments)
+    check = "--check" in arguments
+    names = [a for a in arguments if not a.startswith("--")]
+    if len(names) != 1 or not NAME.match(names[0]):
+        print(__doc__.strip().splitlines()[0], file=sys.stderr)
+        print("usage: deployer-handoff-receive [--check] NAME", file=sys.stderr)
+        return 2
+    name = names[0]
+    try:
+        settings = read_settings(name)
+        incoming_path, done = folders(name)
+        incoming = os.open(incoming_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (Failed, OSError) as error:
+        print(f"deployer-handoff-receive: {error}", file=sys.stderr)
+        return 1
+    if check:
+        print(f"'{name}' installs into {settings['directory']} as {settings['account'].pw_name}"
+              + (f", then restarts {settings['restart']}" if settings["restart"] else "") + ".")
+        return 0
+
+    fcntl.flock(incoming, fcntl.LOCK_EX)  # one at a time
+    waiting = sorted((entry for entry in os.listdir(incoming) if entry.endswith(".json")),
+                     key=lambda entry: os.stat(entry, dir_fd=incoming, follow_symlinks=False).st_mtime)
+    for entry in waiting:
+        match = REQUEST.match(entry)
+        if not match:
+            remove(incoming, entry)
+            continue
+        request_id, lines = match.group(1), []
+
+        def log(line):
+            lines.append(line)
+            print(f"[{request_id[:8]}] {line}", flush=True)
+
+        try:
+            install(settings, incoming, request_id, log)
+            answer(done, request_id, True, f"Installed into {settings['directory']}.", lines)
+        except Failed as error:
+            log(str(error))
+            answer(done, request_id, False, str(error), lines[:-1])
+        except Exception as error:  # an answer must always be written, or the run waits for nothing
+            log(f"The receiver failed unexpectedly: {error!r}")
+            answer(done, request_id, False, f"The receiver failed unexpectedly: {error!r}", lines[:-1])
+
+    limit = time.time() - KEEP_ANSWERS_DAYS * 86400
+    for entry in os.listdir(done):
+        path = os.path.join(done, entry)
+        if entry.endswith(".json") and os.lstat(path).st_mtime < limit:
+            os.unlink(path)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

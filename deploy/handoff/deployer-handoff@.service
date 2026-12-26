@@ -1,0 +1,6 @@
+[Unit]
+Description=Install what Deployer handed in to '%i'
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/deployer-handoff-receive %i

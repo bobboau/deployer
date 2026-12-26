@@ -13,6 +13,7 @@ dotnet publish src/Deployer.Server -c Release -r linux-x64 --self-contained fals
 rm -f "$work/app/appsettings.Development.json"
 echo "$version" > "$work/app/VERSION"
 cp deploy/install.sh deploy/deployer.service deploy/apache-location.conf "$work/"
+cp -r deploy/handoff "$work/handoff"
 
-tar -C "$work" -czf "$out/deployer-package.tar.gz" app install.sh deployer.service apache-location.conf
+tar -C "$work" -czf "$out/deployer-package.tar.gz" app install.sh deployer.service apache-location.conf handoff
 echo "$out/deployer-package.tar.gz  (version $version)"

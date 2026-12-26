@@ -44,6 +44,9 @@ internal sealed class SourceAccess(
 
     public async Task<IReadOnlyList<SourceItem>> ListTagsAsync(SourceQuery query, CancellationToken ct) =>
         await Provider.ListTagsAsync(await ContextAsync(ct), query, ct);
+
+    public async Task<IReadOnlyList<SourceItem>> ListMergesAsync(SourceQuery query, CancellationToken ct) =>
+        await Provider.ListMergesAsync(await ContextAsync(ct), query, ct);
 }
 
 /// <summary>

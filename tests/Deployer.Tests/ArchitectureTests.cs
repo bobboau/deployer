@@ -18,7 +18,7 @@ public partial class ArchitectureTests
     /// <summary>The single file allowed to name providers: it registers the provider modules with the host.</summary>
     private static readonly string CompositionFile = Path.Combine("Deployer.Server", "ProviderModules.cs");
 
-    [GeneratedRegex(@"github|gitlab|bitbucket|azure|\baws\b|amazon|\bgcp\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"github|gitlab|bitbucket|forgejo|gitea|azure|\baws\b|amazon|\bgcp\b", RegexOptions.IgnoreCase)]
     private static partial Regex ProviderNames();
 
     [Fact]

@@ -113,3 +113,33 @@ public sealed class ListTagsStep : IOperationStep
     public async Task<StepResult> ExecuteAsync(IStepContext context, CancellationToken ct) =>
         StepFields.List(await context.Source.ListTagsAsync(new SourceQuery { Limit = context.Config.GetInt("limit", 30) }, ct), "tag");
 }
+
+public sealed class ListMergesStep : IOperationStep
+{
+    public StepTypeDescriptor Descriptor { get; } = new()
+    {
+        Key = "source.list-merges",
+        DisplayName = "Fetch merged changes",
+        Category = StepFields.Source,
+        Description = "Gets the changes that were merged in the project's source repository (pull requests or merge requests, as the host calls them), most recently merged first. Each can be deployed: its artifact is the code as it was right after the merge.",
+        Output = StepFields.ItemListOutput,
+        Fields =
+        [
+            StepFields.Limit,
+            new() { Key = "branch", Label = "Merged into", Lookup = true, Help = "Only changes merged into this branch. Leave blank for any branch." },
+        ],
+    };
+
+    public async Task<StepResult> ExecuteAsync(IStepContext context, CancellationToken ct)
+    {
+        var items = await context.Source.ListMergesAsync(new SourceQuery
+        {
+            Limit = context.Config.GetInt("limit", 30),
+            Branch = context.Config.GetString("branch"),
+        }, ct);
+        return StepFields.List(items, "merged change");
+    }
+
+    public async Task<IReadOnlyList<FieldOption>> LookupAsync(IStepLookupContext context, string fieldKey, CancellationToken ct) =>
+        fieldKey == "branch" ? await context.Source.ListBranchesAsync(ct) : [];
+}

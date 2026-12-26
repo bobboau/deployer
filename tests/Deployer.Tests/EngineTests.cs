@@ -78,6 +78,52 @@ public class EngineTests
     }
 
     [Fact]
+    public async Task A_merged_change_can_be_picked_and_deployed()
+    {
+        await using var app = new TestApp();
+        app.Source.Merges.AddRange(
+        [
+            Merge("7", "main"), Merge("6", "legacy"), Merge("5", "main"),
+        ]);
+        var connection = await app.AddHostingConnection();
+        var operation = Guid.NewGuid();
+        await app.Use<ProjectService, ProjectDto>(p => p.CreateAsync(new ProjectDto
+        {
+            Name = "Merged",
+            SourceProviderKey = "fake-source",
+            SourceConfig = new() { ["repository"] = "demo" },
+            Environments = [new() { Id = Staging, Name = "Server", HostingConnectionId = connection.Id, TargetTypeKey = "fake-target", Config = new() { ["target"] = "srv" } }],
+            Operations =
+            [
+                new()
+                {
+                    Id = operation,
+                    Name = "Deploy a merged change",
+                    Steps =
+                    [
+                        new() { Name = "merged", TypeKey = "source.list-merges", Config = new() { ["branch"] = "main" } },
+                        new() { Name = "change", TypeKey = "input.select", Config = new() { ["label"] = "Merged change", ["items"] = "${merged}" } },
+                        new() { Name = "deploy", TypeKey = "deploy.artifact", Config = new() { ["environment"] = Staging.ToString(), ["item"] = "${change}" } },
+                    ],
+                },
+            ],
+        }, default));
+
+        var run = await app.Start(operation);
+        Assert.Equal(["merge:7", "merge:5"], run.PendingInput!.Options.Select(o => o.Value)); // only what went into main
+
+        run = await app.Answer(run.Id, "merge:5");
+        Assert.Equal(RunStatus.Succeeded, run.Status);
+        Assert.Equal([("srv", "contents of code-after-5")], app.Target.Deployed);
+
+        static Abstractions.SourceItem Merge(string number, string into) => new()
+        {
+            Kind = Abstractions.SourceItemKinds.Merge, Id = number, Label = $"#{number}: a change", Branch = into, CommitSha = $"c{number}",
+            Artifacts = [new Abstractions.SourceArtifact($"code-after-{number}", "demo.tar.gz", "fake")],
+        };
+    }
+
+    [Fact]
     public async Task One_environment_can_gate_another()
     {
         await using var app = await AppWithProject();

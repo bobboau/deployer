@@ -11,6 +11,7 @@ installer adds the ASP.NET Core 10 runtime from the distribution's packages.
 | `/etc/deployer/deployer.env` | settings, including the database password (`root:deployer`, 640) |
 | `/var/lib/deployer/keys` | the keys that encrypt stored credentials. **Back this up with the database** |
 | `/var/lib/deployer/files` | the file area: the only folder operation steps can read and write (backups they make, for example). Another folder: `Files__Root=` in the settings file, and add it to `ReadWritePaths=` of the service |
+| `/var/lib/deployer-handoff` | hand-off folders, for installing things on this server (below); empty until one is set up |
 | MySQL database `deployer`, user `deployer@localhost` | all application data |
 | `deployer.service`, account `deployer` | the service; listens on `127.0.0.1:5276` only |
 
@@ -54,6 +55,33 @@ The service is reachable only from the server itself. `apache-location.conf` pub
 
 Deployer is protected only by its users' passwords and tokens. Restrict who can reach it, and use HTTPS wherever the
 network between browser and server is not trusted.
+
+## Letting Deployer install something on this server
+
+Deployer's service has no rights on the server, so it cannot unpack code into another account's folder or
+restart a service. A **hand-off folder** does that part for it: Deployer hands in a package, and a small
+receiver that runs as root unpacks it as the right account, restarts the service, and puts the previous
+version back if the service does not stay up. Set one up, as root, with the installer that every Deployer
+install leaves in `/opt/deployer/handoff` (`deploy/handoff` in the repository):
+
+```bash
+sudo /opt/deployer/handoff/install.sh myapp --directory /srv/myapp --user myapp --restart myapp.service --strip 1
+```
+
+- `--strip 1` drops the one folder a code host wraps a source archive in; leave it out for a package whose
+  files are at the top.
+- `--after './setup.sh'` runs a command in the directory after unpacking, as the account.
+- The settings are in `/etc/deployer-handoff/myapp.conf`, which only root can change. Deployer decides
+  *which* package is installed; it cannot change where it goes, as whom, or what is restarted.
+- The directory's previous content is kept beside it as `<directory>.previous` (one version).
+- Whoever may start runs in Deployer for an environment that uses this hand-off folder can replace that
+  service's code. Set one up only for things you are willing to have installed from Deployer.
+
+Then, in Deployer: a hosting connection of the kind "This server (hand-off folders)" (once), and an
+environment with the target "Hand-off folder", where the name you chose is offered.
+
+`journalctl -u 'deployer-handoff@myapp'` shows what the receiver did; the same lines are in the run's log.
+`sudo /opt/deployer/handoff/install.sh myapp --remove` stops it.
 
 ## Looking after it
 

@@ -16,12 +16,13 @@ RestartSec=5
 # Runs in progress are stopped with the process; give a deployment a moment to finish its current call.
 TimeoutStopSec=30
 
-# The service only ever writes to its data folder (the key ring) and its private temp folder.
+# The service only ever writes to its data folder (the key ring, the file area), its private temp folder
+# and the hand-off folders, where it leaves packages for receivers on this server (deploy/handoff).
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/deployer
+ReadWritePaths=/var/lib/deployer /var/lib/deployer-handoff
 
 [Install]
 WantedBy=multi-user.target

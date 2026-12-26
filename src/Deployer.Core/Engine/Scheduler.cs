@@ -29,6 +29,17 @@ public static class ScheduleTimes
             yield return "the day of the month must be 1 to 31.";
     }
 
+    /// <summary>The schedule in words, as the server understands it; times of day are in the server's zone.</summary>
+    public static string Describe(ScheduleDto? schedule) => schedule switch
+    {
+        null => "none",
+        { Enabled: false } => "turned off",
+        { Kind: ScheduleKind.Interval } => $"every {schedule.EveryMinutes} minute{(schedule.EveryMinutes == 1 ? "" : "s")}",
+        { Kind: ScheduleKind.Weekly } => $"every {schedule.DayOfWeek} at {schedule.Time}",
+        { Kind: ScheduleKind.Monthly } => $"on day {schedule.DayOfMonth} of every month at {schedule.Time}",
+        _ => $"every day at {schedule.Time}",
+    };
+
     /// <summary>The first time the schedule fires after <paramref name="afterUtc"/>.</summary>
     public static DateTime Next(ScheduleDto schedule, DateTime afterUtc, TimeZoneInfo zone)
     {
@@ -62,7 +73,7 @@ public sealed class Scheduler(DeployerDbContext db, RunService runs, ILogger<Sch
     public async Task<List<Guid>> StartDueAsync(DateTime nowUtc, TimeZoneInfo zone, CancellationToken ct)
     {
         var started = new List<Guid>();
-        var due = await db.Operations.Where(o => o.NextRunAt != null && o.NextRunAt <= nowUtc).ToListAsync(ct);
+        var due = await db.Operations.Where(o => o.NextRunAt != null && o.NextRunAt <= nowUtc && !o.SchedulePending).ToListAsync(ct);
         foreach (var operation in due)
         {
             var schedule = operation.ScheduleJson is null ? null : CoreJson.Read<ScheduleDto>(operation.ScheduleJson);
@@ -93,6 +104,16 @@ public sealed class ScheduleWorker(IServiceScopeFactory scopes, ILogger<Schedule
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ProjectService>().AdoptExistingSchedulesAsync(stoppingToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Could not record the schedules that were already in place");
+        }
+
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
         do
         {

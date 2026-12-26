@@ -42,6 +42,13 @@ public interface ISourceProvider
     Task<IReadOnlyList<SourceItem>> ListBuildsAsync(ProviderContext context, SourceQuery query, CancellationToken ct);
     Task<IReadOnlyList<SourceItem>> ListTagsAsync(ProviderContext context, SourceQuery query, CancellationToken ct);
 
+    /// <summary>
+    /// Changes that were merged (pull requests, merge requests), most recently merged first;
+    /// <see cref="SourceQuery.Branch"/> is the branch they were merged into. Each carries the code as it was
+    /// right after the merge, as an artifact.
+    /// </summary>
+    Task<IReadOnlyList<SourceItem>> ListMergesAsync(ProviderContext context, SourceQuery query, CancellationToken ct);
+
     /// <summary>Opens an artifact that one of the List methods returned.</summary>
     Task<Stream> OpenArtifactAsync(ProviderContext context, SourceArtifact artifact, CancellationToken ct);
 

@@ -73,6 +73,14 @@ public sealed class AccessController(ApiTokenService tokens, UserService users) 
     public Task<CreatedTokenDto> Create(CreateTokenRequest request, CancellationToken ct) =>
         tokens.CreateAsync(request, ApiAuthentication.UserIdOf(User), ApiAuthentication.ScopesOf(User), ct);
 
+    /// <summary>
+    /// Renames one of the caller's tokens (with users:manage, anybody's) or changes what it is limited to.
+    /// The secret does not change. Scopes can be added only if the caller holds them.
+    /// </summary>
+    [HttpPut("tokens/{id:guid}"), RequireScope(ApiScopes.TokensManage)]
+    public Task<ApiTokenDto> Update(Guid id, UpdateTokenRequest request, CancellationToken ct) =>
+        tokens.UpdateAsync(id, request, ManagesUsers ? null : ApiAuthentication.UserIdOf(User) ?? Guid.Empty, ApiAuthentication.ScopesOf(User), ct);
+
     /// <summary>Revokes one of the caller's tokens; with users:manage, anybody's.</summary>
     [HttpDelete("tokens/{id:guid}"), RequireScope(ApiScopes.TokensManage)]
     public async Task<IActionResult> Revoke(Guid id, CancellationToken ct)

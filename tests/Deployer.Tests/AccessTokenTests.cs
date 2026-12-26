@@ -55,6 +55,41 @@ public class AccessTokenTests
     }
 
     [Fact]
+    public async Task A_token_can_be_renamed_and_its_limits_changed_without_a_new_secret()
+    {
+        await using var app = new TestApp();
+        var admin = await app.AddUser("ada");
+        var bob = await app.AddUser("bob");
+        var created = await Create(app, admin, [ApiScopes.ProjectsRead, ApiScopes.RunsWrite]);
+        Task<ApiTokenDto> Update(string[] scopes, string[] callerHolds, Guid? onlyIfOwnedBy = null, string name = "robot 2") =>
+            app.Use<ApiTokenService, ApiTokenDto>(t => t.UpdateAsync(created.Token.Id,
+                new UpdateTokenRequest { Name = name, Scopes = [.. scopes] }, onlyIfOwnedBy, callerHolds, default));
+
+        // The same secret, other limits: one taken away, one added.
+        var changed = await Update([ApiScopes.ProjectsRead, ApiScopes.HostingRead], [ApiScopes.All]);
+        Assert.Equal("robot 2", changed.Name);
+        Assert.Equal([ApiScopes.ProjectsRead, ApiScopes.HostingRead], (await Validate(app, created.Secret))!.Scopes);
+
+        // Adding needs the caller to hold it; what the token already has may stay, and taking away is always allowed.
+        var limited = new[] { ApiScopes.TokensManage };
+        await Assert.ThrowsAsync<ValidationFailedException>(() => Update([ApiScopes.ProjectsRead, ApiScopes.HostingRead, ApiScopes.RunsWrite], limited));
+        await Assert.ThrowsAsync<ValidationFailedException>(() => Update([ApiScopes.All], limited));
+        Assert.Equal([ApiScopes.HostingRead], (await Update([ApiScopes.HostingRead], limited)).Scopes);
+        await Assert.ThrowsAsync<ValidationFailedException>(() => Update([], [ApiScopes.All]));
+        await Assert.ThrowsAsync<ValidationFailedException>(() => Update([ApiScopes.HostingRead], [ApiScopes.All], name: " "));
+
+        // Someone else's token does not exist for those who do not manage users.
+        await Assert.ThrowsAsync<NotFoundException>(() => Update([ApiScopes.HostingRead], [ApiScopes.All], onlyIfOwnedBy: bob.Id));
+
+        // "Everything" replaces the list and follows the user's roles.
+        Assert.Equal([ApiScopes.All], (await Update([ApiScopes.HostingRead, ApiScopes.All], [ApiScopes.All])).Scopes);
+
+        // A revoked token stays as it was.
+        await app.Use<ApiTokenService, bool>(async t => { await t.RevokeAsync(created.Token.Id, null, default); return true; });
+        await Assert.ThrowsAsync<ValidationFailedException>(() => Update([ApiScopes.HostingRead], [ApiScopes.All]));
+    }
+
+    [Fact]
     public async Task A_token_never_does_more_than_its_user_can_right_now()
     {
         await using var app = new TestApp();

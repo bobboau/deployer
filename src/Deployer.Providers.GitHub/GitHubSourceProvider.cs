@@ -15,7 +15,7 @@ public sealed class GitHubSourceProvider(IHttpClientFactory http) : ISourceProvi
 {
     private const string Owner = "owner", Repository = "repository", Workflow = "workflow", ApiUrl = "apiUrl";
     private const string DefaultApiUrl = "https://api.github.com";
-    private const string ActionsArtifact = "actions-artifact", ReleaseAsset = "release-asset";
+    private const string ActionsArtifact = "actions-artifact", ReleaseAsset = "release-asset", SourceArchive = "source-archive";
 
     public ProviderDescriptor Descriptor { get; } = new()
     {
@@ -131,6 +131,39 @@ public sealed class GitHubSourceProvider(IHttpClientFactory http) : ISourceProvi
         })];
     }
 
+    public async Task<IReadOnlyList<SourceItem>> ListMergesAsync(ProviderContext context, SourceQuery query, CancellationToken ct)
+    {
+        // Closed pull requests include the ones closed without merging, so read more than asked for.
+        var url = "pulls?state=closed&sort=updated&direction=desc&per_page=100";
+        if (query.Branch is not null) url += $"&base={Uri.EscapeDataString(query.Branch)}";
+        using var pulls = await GetJsonAsync(context, url, ct);
+        var repository = context.Require(Repository);
+
+        return [.. pulls.RootElement.EnumerateArray()
+            .Where(pull => Date(pull, "merged_at") is not null && Text(pull, "merge_commit_sha") is not null)
+            .OrderByDescending(pull => Date(pull, "merged_at"))
+            .Take(query.Limit)
+            .Select(pull =>
+            {
+                var number = pull.GetProperty("number").GetInt32();
+                var commit = Text(pull, "merge_commit_sha")!;
+                return new SourceItem
+                {
+                    Kind = SourceItemKinds.Merge,
+                    Id = number.ToString(),
+                    Label = $"#{number}: {Text(pull, "title")}",
+                    Version = $"#{number}",
+                    CommitSha = commit,
+                    Branch = Text(pull, "base", "ref"),
+                    Status = "merged",
+                    CreatedAt = Date(pull, "merged_at"),
+                    Url = Text(pull, "html_url"),
+                    Artifacts = [new SourceArtifact(commit, $"{repository}-{commit[..Math.Min(7, commit.Length)]}.tar.gz", SourceArchive)],
+                    Properties = Properties(("author", Text(pull, "user", "login")), ("from", Text(pull, "head", "ref"))),
+                };
+            })];
+    }
+
     public async Task<Stream> OpenArtifactAsync(ProviderContext context, SourceArtifact artifact, CancellationToken ct)
     {
         HttpRequestMessage request;
@@ -143,6 +176,9 @@ public sealed class GitHubSourceProvider(IHttpClientFactory http) : ISourceProvi
                 break;
             case ReleaseAsset:
                 request = Request(context, $"releases/assets/{artifact.Id}", accept: "application/octet-stream");
+                break;
+            case SourceArchive:
+                request = Request(context, $"tarball/{Uri.EscapeDataString(artifact.Id)}");
                 break;
             default:
                 throw new ProviderException($"'{artifact.Name}' is not an artifact this provider can download.");

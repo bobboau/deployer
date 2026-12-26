@@ -100,6 +100,7 @@ and to which environment.
 | `POST /api/runs/{id}/input` | runs:write | answer the pending prompt: `{"value": "…"}` |
 | `POST /api/runs/{id}/cancel` | runs:write | cancel |
 | `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | tokens:manage | your own tokens: `{name, scopes[], expiresInDays?, userId?}`; the secret is returned once. `?all=true` on the list, another `userId`, and revoking someone else's need users:manage |
+| `PUT /api/tokens/{id}` | tokens:manage | `{name, scopes[]}`: rename a token or change what it is limited to; the secret stays the same. Scopes can be added only if the caller holds them; `["*"]` (only from a caller who holds `*`) makes it follow its user's roles. Someone else's token needs users:manage |
 | `GET /api/users`, `POST /api/users`, `PUT /api/users/{id}`, `DELETE …` | users:manage | `{userName, displayName, password, isDisabled, roleIds[]}`; the password is write-only, and empty on update keeps it. Any password is accepted |
 | `GET /api/roles`, `POST /api/roles`, `PUT /api/roles/{id}`, `DELETE …` | users:manage | `{name, description, scopes[]}`; the built-in Administrator role cannot be changed; a role in use cannot be deleted |
 | `PUT /api/me/password` | any (session only) | `{currentPassword, newPassword}` |
@@ -164,6 +165,18 @@ leave out of `environments` or `operations` is deleted.
   `nextRunAt` (UTC). Scheduled runs have `startedBy: "schedule"`. Leave `schedule` out, or set
   `enabled: false`, for an operation that only starts by hand. **Adding a schedule to an operation that
   deploys makes it deploy unattended**: do it only when the user asked for exactly that.
+- A schedule saved without `runs:write` waits for approval, and so does a scheduled operation after any
+  change without `runs:write` to its schedule or steps or to the project's source or environments. The
+  operation then has `scheduleApproval: {pending: true, changes[], version, requestedBy, …}` and starts
+  nothing. Say so to the user and show them `changes`; do not work around it. With `runs:write`,
+  `POST /api/operations/{id}/schedule/approve` with `{"version": "<scheduleApproval.version>"}` approves it
+  and `POST /api/operations/{id}/schedule/reject` turns the schedule off. **Approve only when the user,
+  having seen the changes, asked for it.**
+- `source.list-merges` lists merged pull (or merge) requests, newest first, optionally only those merged
+  into `branch`; each can go straight to `deploy.artifact` (its artifact is the code after the merge).
+- An environment whose target is a hand-off folder installs on the server itself (a receiver there unpacks
+  the package and restarts a service). Starting a run that deploys to one changes that service's code:
+  treat it like any other deployment, and look at what the environment is before starting.
 - `data.export` saves an environment to a file; it works for target types that can be exported (a
   database, for example) and fails with a clear message for the others.
 - `data.download-new` mirrors the files an environment holds (a storage account, for example) into a

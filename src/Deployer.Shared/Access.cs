@@ -77,6 +77,13 @@ public sealed class CreateTokenRequest
     public Guid? UserId { get; set; }
 }
 
+/// <summary>What can be changed on an existing token. Its secret, user and expiry stay as they are.</summary>
+public sealed class UpdateTokenRequest
+{
+    public string Name { get; set; } = "";
+    public List<string> Scopes { get; set; } = [];
+}
+
 /// <summary>Returned once, when a token is created. The secret cannot be retrieved again.</summary>
 public sealed class CreatedTokenDto
 {

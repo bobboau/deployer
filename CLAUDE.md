@@ -55,6 +55,12 @@ Read `docs/ARCHITECTURE.md` before changing anything structural. The rules below
    (filter by typing, free text still allowed). Use `Combo` for any pick-from-a-list control; do not add
    bare text inputs for values that can be enumerated, and never show an id where a name is available.
 
+9. **A schedule is a way of running.** A schedule saved by someone without `runs:write`, or any change
+   by them to what a scheduled start does, waits for approval by someone who has it
+   (`ProjectService.ReviewSchedules`, `ScheduleSnapshot`). The summary the approver reads is computed by
+   the server from the stored settings (`ScheduleChanges`); never add a free-text reason from the editor
+   in its place. Anything new that can change what a scheduled run does belongs in the snapshot.
+
 ## Operating the running application
 
 Use the project skill `deployer` (`.claude/skills/deployer/`): it starts the dev server and calls the API.

@@ -256,8 +256,28 @@ namespace Deployer.Data.MySql.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("char(36)");
 
+                    b.Property<DateTime?>("ScheduleApprovedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ScheduleApprovedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<string>("ScheduleApprovedJson")
+                        .HasColumnType("longtext");
+
                     b.Property<string>("ScheduleJson")
                         .HasColumnType("longtext");
+
+                    b.Property<bool>("SchedulePending")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("ScheduleRequestedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ScheduleRequestedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("int");

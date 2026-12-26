@@ -88,10 +88,13 @@ field a lookup whose values the service can enumerate.**
 
 ### One model for "things that can be deployed"
 
-Releases, builds and tags from any source are all `SourceItem` (kind, id, label, version, commit, branch,
+Releases, builds, tags and merged changes (pull or merge requests) from any source are all `SourceItem` (kind, id, label, version, commit, branch,
 status, artifacts, plus a free `Properties` bag for provider extras). Steps that select, gate and deploy
 work on `SourceItem` and therefore on anything any provider returns. Do not add provider-specific item
 types; put extras in `Properties`.
+
+An item without a file of its own (a tag, a merged change) offers the code of its commit as an archive, so
+a project that is installed from its source deploys the same way as one with built packages.
 
 "Builds of a release" is not a special feature: a release item carries a `commitSha`, and the builds step
 accepts a commit filter (`${release.commitSha}`).
@@ -101,6 +104,18 @@ accepts a commit filter (`${release.commitSha}`).
 `DeploymentAccess` (Core) downloads the chosen artifact from the source provider to a temp file and hands
 the file path to the deployment provider. A deployment provider never knows where a package came from and
 a source provider never knows where it goes. Any source works with any target.
+
+### Installing on the server itself: hand-off folders
+
+`Deployer.Providers.HandOff` deploys to the machine Deployer runs on without Deployer holding any rights
+there (its service is sandboxed and cannot become another user). A hand-off folder is `incoming/` and
+`done/` under `/var/lib/deployer-handoff/<name>/`: the provider writes the package and a request (id,
+checksum, what it is) into `incoming`, and waits for `done/<id>.json` (`ok`, `message`, `log`). The other
+side is `deploy/handoff/deployer-handoff-receive`, started as root by a systemd path unit. It unpacks as
+the account named in `/etc/deployer-handoff/<name>.conf`, restarts the unit named there, and puts the
+previous version back if the unit does not stay up. Deployer chooses the package; where it goes, as whom
+and what is restarted is fixed in that root-owned file. Anything that can start a run of such an
+environment can therefore replace that service's code, and nothing more.
 
 ### Hosting connections are separate from environments
 
@@ -154,7 +169,7 @@ stored as JSON on the `Operation` row.
 
 | Key | Does |
 | --- | --- |
-| `source.list-releases` / `source.list-builds` / `source.list-tags` | Fetch items from the project's source |
+| `source.list-releases` / `source.list-builds` / `source.list-tags` / `source.list-merges` | Fetch items from the project's source (`list-merges`: merged pull or merge requests, optionally only those merged into one branch) |
 | `input.select` | Pause; user picks one item of a list |
 | `input.confirm` | Pause; user confirms (cancel the run to decline) |
 | `deploy.artifact` | Download an item's artifact and deploy it to an environment |
@@ -203,6 +218,20 @@ start a run: no step or engine code knows about it.
   waiting for an answer), so runs never pile up.
 - A start missed while the server was down happens once when it is back; the next is counted from then.
 - Like the run queue, this assumes one server process.
+
+**Approval.** A schedule makes an operation run with nobody there, so setting one is a way of running it.
+It therefore runs only while what a scheduled start does is what someone holding `runs:write` saved or
+approved. That is a `ScheduleSnapshot`: the schedule, the operation's steps, the project's source and its
+environments, kept on the operation as `ScheduleApprovedJson`. `ProjectService.ReviewSchedules` runs on
+every save: a save by someone with `runs:write` approves what it saves; a save by anyone else leaves the
+schedule running only if the snapshot is unchanged, and otherwise sets `SchedulePending`, which clears
+`NextRunAt` so nothing starts. `POST /api/operations/{id}/schedule/approve` and `…/reject` need
+`runs:write`; approving names the snapshot's version, so what is approved is what was looked at.
+
+What the approver reads (`ScheduleApprovalDto.Changes`) is worked out by `ScheduleChanges` from the two
+snapshots, with field labels from the catalog. Never let the editor supply that text, and when something
+new starts to influence what a scheduled run does, add it to the snapshot and to the description.
+Hosting connections and credentials are not in the snapshot: changing those needs other permissions.
 
 ### The engine
 
@@ -278,7 +307,9 @@ start a run: no step or engine code knows about it.
   roles grant at that moment, so changing a role or disabling a user takes effect at once. A token
   without a user is not valid.
 - A caller can only create tokens with scopes it holds itself, and only for itself unless it has
-  `users:manage`.
+  `users:manage`. A token's name and scopes can be changed later (`PUT /api/tokens/{id}`) under the same
+  rule for whatever is added; its secret never changes. A token whose scope is `*` has no list of its own:
+  it does whatever its user's roles allow, now and after they change.
 - **The web UI is just another API client.** It keeps its session token in the browser. There is no
   cookie, no UI-only endpoint and no bypass, so anything a person can do in the UI a script or agent
   acting as the same user can do through the API, and nothing more. The UI hides what the user's

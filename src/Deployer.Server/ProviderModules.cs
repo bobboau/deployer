@@ -1,5 +1,7 @@
 using Deployer.Providers.Azure;
+using Deployer.Providers.Forgejo;
 using Deployer.Providers.GitHub;
+using Deployer.Providers.HandOff;
 using Deployer.Providers.SqlServer;
 
 namespace Deployer.Server;
@@ -14,5 +16,7 @@ public static class ProviderModules
     public static IServiceCollection AddProviderModules(this IServiceCollection services) => services
         .AddGitHubProvider()
         .AddAzureProviders()
-        .AddSqlServerProviders();
+        .AddSqlServerProviders()
+        .AddForgejoProvider()
+        .AddHandOffProviders();
 }
