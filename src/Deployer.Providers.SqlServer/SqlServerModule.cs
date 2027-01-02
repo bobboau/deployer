@@ -284,7 +284,10 @@ public sealed partial class SqlServerDatabaseProvider : IDeploymentProvider, IEx
         var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
         void Flush()
         {
-            while (messages.TryDequeue(out var message)) log(message);
+            while (messages.TryDequeue(out var message))
+            {
+                foreach (var line in message.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)) log(line);
+            }
         }
 
         var at = 0;
