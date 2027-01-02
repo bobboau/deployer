@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Deployer.Abstractions;
 using Deployer.Shared;
 using Microsoft.Data.SqlClient;
@@ -20,6 +22,7 @@ public static class SqlServerModule
         services.AddSingleton<SqlServerDatabaseProvider>();
         services.AddSingleton<IDeploymentProvider>(s => s.GetRequiredService<SqlServerDatabaseProvider>());
         services.AddSingleton<IExportProvider>(s => s.GetRequiredService<SqlServerDatabaseProvider>());
+        services.AddSingleton<IDataProvider>(s => s.GetRequiredService<SqlServerDatabaseProvider>());
         return services;
     }
 }
@@ -34,7 +37,8 @@ public sealed class DatabaseLoginCredential : ICredentialType
         Key = Key,
         DisplayName = "SQL Server login",
         Description = "A user name and password that SQL Server itself checks (SQL authentication). For backups, "
-                      + "a login that can only read is enough and safest.",
+                      + "a login that can only read is enough and safest. Running scripts needs a login that may change "
+                      + "the database, and replacing a database with a copy needs one that may create and drop databases.",
         Fields =
         [
             new() { Key = User, Label = "User name", Required = true },
@@ -46,6 +50,7 @@ public sealed class DatabaseLoginCredential : ICredentialType
 internal static class SqlServerConnections
 {
     public const string Server = "server";
+    public const string TrustCertificate = "trustCertificate";
 
     /// <summary>A connection string for the server of a hosting connection; <paramref name="database"/> null means the login's default.</summary>
     public static string For(ProviderContext connection, string? database)
@@ -62,6 +67,7 @@ internal static class SqlServerConnections
             UserID = login.Get(DatabaseLoginCredential.User) ?? throw new ProviderException("The login has no user name."),
             Password = login.Get(DatabaseLoginCredential.Password) ?? throw new ProviderException("The login has no password."),
             Encrypt = true,
+            TrustServerCertificate = bool.TryParse(connection.Get(TrustCertificate), out var trust) && trust,
             ConnectTimeout = 30,
             ApplicationName = "Deployer",
         };
@@ -106,6 +112,12 @@ public sealed class SqlServerHostingProvider : IHostingProvider
                 Key = SqlServerConnections.Server, Label = "Server", Required = true, Placeholder = "myserver.database.windows.net",
                 Help = "The server's address, with ,port after it when it is not 1433. The connection is always encrypted.",
             },
+            new()
+            {
+                Key = SqlServerConnections.TrustCertificate, Label = "Trust the server's certificate", Kind = FieldKind.Boolean,
+                Help = "On: the server's certificate is accepted without being checked. Only for a server on your own "
+                       + "network that has a certificate it made itself; leave it off for a hosted database service.",
+            },
         ],
     };
 
@@ -130,10 +142,11 @@ public sealed class SqlServerHostingProvider : IHostingProvider
         Task.FromResult<IReadOnlyList<FieldOption>>([]);
 }
 
-public sealed class SqlServerDatabaseProvider : IDeploymentProvider, IExportProvider
+public sealed partial class SqlServerDatabaseProvider : IDeploymentProvider, IExportProvider, IDataProvider
 {
     public const string Key = "sql-server-database";
     private const string Database = "database";
+    private const string Replaceable = "replaceable";
 
     public TargetTypeDescriptor Descriptor { get; } = new()
     {
@@ -141,13 +154,20 @@ public sealed class SqlServerDatabaseProvider : IDeploymentProvider, IExportProv
         DisplayName = "Database",
         HostingProviderKey = SqlServerHostingProvider.Key,
         Description = "One database on the connection's server. It can be exported to a file (a BACPAC: structure "
-                      + "and data, restorable on any SQL Server). Nothing can be deployed to it.",
+                      + "and data, restorable on any SQL Server), queried, changed by scripts and, when its settings "
+                      + "allow, replaced with a copy of another database. No build can be deployed to it.",
         Fields =
         [
             new()
             {
                 Key = Database, Label = "Database", Required = true, Lookup = true,
                 Help = "Listed when the login may see the server's databases; otherwise type the name.",
+            },
+            new()
+            {
+                Key = Replaceable, Label = "May be replaced with a copy", Kind = FieldKind.Boolean,
+                Help = "On: a 'Replace with a copy' step may overwrite this database with a copy of another one, losing "
+                       + "everything in it. Leave it off for any database whose content matters.",
             },
         ],
     };
@@ -205,4 +225,235 @@ public sealed class SqlServerDatabaseProvider : IDeploymentProvider, IExportProv
             throw new ProviderException($"The export of '{database}' failed. {cause}", ex);
         }
     }
+
+    public async Task<JsonArray> QueryAsync(DeploymentContext context, string query, CancellationToken ct)
+    {
+        var database = context.Require(Database);
+        try
+        {
+            await using var connection = new SqlConnection(SqlServerConnections.For(context.Connection, database));
+            await connection.OpenAsync(ct);
+            // Whatever the query does is rolled back: asking must never change the database.
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct);
+            var rows = new JsonArray();
+            await using (var command = new SqlCommand(query, connection, transaction) { CommandTimeout = 300 })
+            await using (var reader = await command.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    var row = new JsonObject();
+                    for (var i = 0; i < reader.FieldCount; i++)
+                    {
+                        var name = reader.GetName(i) is { Length: > 0 } column ? column : $"column{i + 1}";
+                        row[name] = reader.IsDBNull(i) ? null : Json(reader.GetValue(i));
+                    }
+                    rows.Add(row);
+                }
+            }
+            await transaction.RollbackAsync(CancellationToken.None);
+            return rows;
+        }
+        catch (SqlException ex)
+        {
+            throw new ProviderException($"The query on '{database}' failed. {SqlServerConnections.Explain(ex)}", ex);
+        }
+    }
+
+    private static JsonNode? Json(object value) => value switch
+    {
+        bool b => JsonValue.Create(b),
+        byte or short or int or long => JsonValue.Create(Convert.ToInt64(value)),
+        decimal d => JsonValue.Create(d),
+        float or double => JsonValue.Create(Convert.ToDouble(value)),
+        DateTime at => JsonValue.Create(at.ToString("yyyy-MM-ddTHH:mm:ss.fffffff")),
+        byte[] bytes => JsonValue.Create(Convert.ToHexString(bytes)),
+        _ => JsonValue.Create(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)),
+    };
+
+    /// <summary>A line that holds only GO ends a batch, as in the tools that ship with SQL Server.</summary>
+    [GeneratedRegex(@"^[ \t]*GO[ \t]*(?:--.*)?\r?$", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
+    private static partial Regex BatchSeparator();
+
+    public async Task RunScriptAsync(DeploymentContext context, string script, Action<string> log, CancellationToken ct)
+    {
+        var database = context.Require(Database);
+        var batches = BatchSeparator().Split(script).Where(b => !string.IsNullOrWhiteSpace(b)).ToList();
+        if (batches.Count == 0) throw new ProviderException("The script is empty.");
+
+        // Messages arrive on the connection's own thread; they are handed to the log from the awaiting flow.
+        var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Flush()
+        {
+            while (messages.TryDequeue(out var message))
+            {
+                foreach (var line in message.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)) log(line);
+            }
+        }
+
+        var at = 0;
+        try
+        {
+            await using var connection = new SqlConnection(SqlServerConnections.For(context.Connection, database));
+            connection.InfoMessage += (_, e) => messages.Enqueue(e.Message);
+            await connection.OpenAsync(ct);
+            foreach (var batch in batches)
+            {
+                at++;
+                await using var command = new SqlCommand(batch, connection) { CommandTimeout = 3600 };
+                await command.ExecuteNonQueryAsync(ct);
+                Flush();
+            }
+            log($"Ran {batches.Count} batch{(batches.Count == 1 ? "" : "es")} on '{database}'.");
+        }
+        catch (SqlException ex)
+        {
+            Flush();
+            // Closing the connection undoes whatever transaction the failed part of the script had open.
+            throw new ProviderException($"The script failed on '{database}' in batch {at} of {batches.Count}. {SqlServerConnections.Explain(ex)}", ex);
+        }
+    }
+
+    public async Task ReplaceWithCopyAsync(DeploymentContext target, DeploymentContext source, Action<string> log, CancellationToken ct)
+    {
+        var database = target.Require(Database);
+        var from = source.Require(Database);
+        if (!bool.TryParse(target.Get(Replaceable), out var allowed) || !allowed)
+            throw new ProviderException($"'{database}' is not marked as a database that may be replaced with a copy. That is a setting of the environment.");
+        if (!string.Equals(target.Connection.Require(SqlServerConnections.Server), source.Connection.Require(SqlServerConnections.Server), StringComparison.OrdinalIgnoreCase))
+            throw new ProviderException("A database can only be replaced with a copy of one on the same server.");
+        if (string.Equals(database, from, StringComparison.OrdinalIgnoreCase))
+            throw new ProviderException($"'{database}' cannot be replaced with a copy of itself.");
+
+        // Everything is done with the login of the database being replaced; the other one is only named.
+        var incoming = database + "_incoming";
+        var replaced = database + "_replaced";
+        try
+        {
+            await using var master = new SqlConnection(SqlServerConnections.For(target.Connection, "master"));
+            await master.OpenAsync(ct);
+
+            async Task Run(string sql)
+            {
+                await using var command = new SqlCommand(sql, master) { CommandTimeout = 0 };
+                await command.ExecuteNonQueryAsync(ct);
+            }
+            async Task<object?> Scalar(string sql, params (string Name, object Value)[] parameters)
+            {
+                await using var command = new SqlCommand(sql, master) { CommandTimeout = 120 };
+                foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+                var result = await command.ExecuteScalarAsync(ct);
+                return result is DBNull ? null : result;
+            }
+            async Task<string?> State(string name) =>
+                (string?)await Scalar("SELECT state_desc FROM sys.databases WHERE name = @name", ("@name", name));
+
+            if (await State(from) is null) throw new ProviderException($"There is no database '{from}' on the server to copy.");
+            // Leftovers of a replacement that did not finish.
+            foreach (var leftover in new[] { incoming, replaced })
+            {
+                if (await State(leftover) is null) continue;
+                log($"Removing '{leftover}', left behind by an earlier attempt.");
+                await Run($"DROP DATABASE {Quote(leftover)}");
+            }
+
+            // Engine edition 5 is the hosted service, which copies a database itself; a server of one's own
+            // copies through a backup file.
+            var hosted = Convert.ToInt32(await Scalar("SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)")) == 5;
+            var started = DateTime.UtcNow;
+            log($"Copying '{from}' to '{incoming}'.");
+            if (hosted)
+            {
+                await Run($"CREATE DATABASE {Quote(incoming)} AS COPY OF {Quote(from)}");
+                var reported = DateTime.UtcNow;
+                while (true)
+                {
+                    var state = await State(incoming);
+                    if (state == "ONLINE") break;
+                    if (state is null) throw new ProviderException($"The copy of '{from}' did not finish: the server dropped it.");
+                    if ((DateTime.UtcNow - reported).TotalSeconds >= 60)
+                    {
+                        log($"Still copying ({state.ToLowerInvariant()}, {(DateTime.UtcNow - started).TotalMinutes:0} min).");
+                        reported = DateTime.UtcNow;
+                    }
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                }
+            }
+            else
+            {
+                await CopyThroughBackupAsync(master, from, incoming, ct);
+            }
+            log($"Copied in {(DateTime.UtcNow - started).TotalSeconds:0} s.");
+
+            var existed = await State(database) is not null;
+            if (existed)
+            {
+                if (!hosted) await Run($"ALTER DATABASE {Quote(database)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE");
+                await Run($"ALTER DATABASE {Quote(database)} MODIFY NAME = {Quote(replaced)}");
+            }
+            try
+            {
+                await Run($"ALTER DATABASE {Quote(incoming)} MODIFY NAME = {Quote(database)}");
+            }
+            catch (SqlException) when (existed)
+            {
+                // Put the old one back under its name rather than leave the environment without a database.
+                await Run($"ALTER DATABASE {Quote(replaced)} MODIFY NAME = {Quote(database)}");
+                if (!hosted) await Run($"ALTER DATABASE {Quote(database)} SET MULTI_USER");
+                throw;
+            }
+            if (existed) await Run($"DROP DATABASE {Quote(replaced)}");
+            log($"'{database}' is now the copy of '{from}'.");
+        }
+        catch (SqlException ex)
+        {
+            throw new ProviderException($"Replacing '{database}' with a copy of '{from}' failed. {SqlServerConnections.Explain(ex)}", ex);
+        }
+    }
+
+    /// <summary>On a server of one's own: a copy-only backup of the source, restored under the new name.</summary>
+    private static async Task CopyThroughBackupAsync(SqlConnection master, string from, string incoming, CancellationToken ct)
+    {
+        async Task<string> Folder(string property)
+        {
+            await using var command = new SqlCommand($"SELECT CAST(SERVERPROPERTY('{property}') AS nvarchar(4000))", master);
+            var folder = await command.ExecuteScalarAsync(ct) as string
+                         ?? throw new ProviderException("The server does not say where it keeps its files, so a copy cannot be made.");
+            return folder.EndsWith('/') || folder.EndsWith('\\') ? folder : folder + (folder.Contains('\\') ? '\\' : '/');
+        }
+        var backup = await Folder("InstanceDefaultBackupPath") + "deployer-copy-" + Safe(incoming) + ".bak";
+        var data = await Folder("InstanceDefaultDataPath");
+        var logs = await Folder("InstanceDefaultLogPath");
+
+        await using (var command = new SqlCommand($"BACKUP DATABASE {Quote(from)} TO DISK = @file WITH COPY_ONLY, INIT, FORMAT", master) { CommandTimeout = 0 })
+        {
+            command.Parameters.AddWithValue("@file", backup);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        var files = new List<(string Logical, bool IsLog)>();
+        await using (var command = new SqlCommand("RESTORE FILELISTONLY FROM DISK = @file", master) { CommandTimeout = 0 })
+        {
+            command.Parameters.AddWithValue("@file", backup);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                files.Add((reader.GetString(reader.GetOrdinal("LogicalName")), reader.GetString(reader.GetOrdinal("Type")) == "L"));
+        }
+
+        var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+        var restore = new SqlCommand { Connection = master, CommandTimeout = 0 };
+        var moves = new List<string>();
+        foreach (var (file, index) in files.Select((f, i) => (f, i)))
+        {
+            restore.Parameters.AddWithValue($"@logical{index}", file.Logical);
+            restore.Parameters.AddWithValue($"@physical{index}", (file.IsLog ? logs : data) + $"{Safe(incoming)}-{stamp}-{index}" + (file.IsLog ? ".ldf" : ".mdf"));
+            moves.Add($"MOVE @logical{index} TO @physical{index}");
+        }
+        restore.Parameters.AddWithValue("@file", backup);
+        restore.CommandText = $"RESTORE DATABASE {Quote(incoming)} FROM DISK = @file WITH {string.Join(", ", moves)}";
+        await using (restore) await restore.ExecuteNonQueryAsync(ct);
+    }
+
+    private static string Quote(string name) => "[" + name.Replace("]", "]]") + "]";
+
+    private static string Safe(string name) => new([.. name.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_')]);
 }

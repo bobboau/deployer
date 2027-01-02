@@ -22,6 +22,7 @@ public sealed class TestApp : IAsyncDisposable
     public FakeFiles RemoteFiles { get; } = new();
     public FakeSecretUser SecretUser { get; } = new();
     public FakePublisher Publisher { get; } = new();
+    public FakeData Data { get; } = new();
 
     /// <summary>This test's file area: a folder of its own, removed afterwards.</summary>
     public string Files { get; } = Directory.CreateTempSubdirectory("deployer-test-files-").FullName;
@@ -44,6 +45,7 @@ public sealed class TestApp : IAsyncDisposable
         services.AddSingleton<ICredentialType, FakeCredentialType>();
         services.AddSingleton<IOperationStep>(SecretUser);
         services.AddSingleton<IPublishProvider>(Publisher);
+        services.AddSingleton<IDataProvider>(Data);
         _services = services.BuildServiceProvider();
 
         using var scope = _services.CreateScope();

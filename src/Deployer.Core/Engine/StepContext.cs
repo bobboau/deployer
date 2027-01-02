@@ -64,6 +64,9 @@ internal sealed class SourceAccess(
 
     public async Task<IReadOnlyList<SourceItem>> ListMergesAsync(SourceQuery query, CancellationToken ct) =>
         await Provider.ListMergesAsync(await ContextAsync(ct), query, ct);
+
+    public async Task<Stream> OpenArtifactAsync(SourceArtifact artifact, CancellationToken ct) =>
+        await Provider.OpenArtifactAsync(await ContextAsync(ct), artifact, ct);
 }
 
 /// <summary>
@@ -109,8 +112,12 @@ internal sealed class DeploymentAccess(
             Status = DeploymentStatus.InProgress,
             StartedAt = DateTime.UtcNow,
         };
-        db.Deployments.Add(record);
-        await db.SaveChangesAsync(ct);
+        // A stand-in is deployed like anything else, but the history must not say the item itself went there.
+        if (!request.StandIn)
+        {
+            db.Deployments.Add(record);
+            await db.SaveChangesAsync(ct);
+        }
 
         DeploymentOutcome outcome;
         var directory = Path.Combine(Path.GetTempPath(), "deployer", record.Id.ToString("N"));
@@ -145,7 +152,7 @@ internal sealed class DeploymentAccess(
         }
         catch (OperationCanceledException)
         {
-            await FinishAsync(record, false, "Cancelled.");
+            if (!request.StandIn) await FinishAsync(record, false, "Cancelled.");
             throw;
         }
         catch (Exception ex)
@@ -158,7 +165,7 @@ internal sealed class DeploymentAccess(
             try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); } catch (IOException) { }
         }
 
-        await FinishAsync(record, outcome.Succeeded, outcome.Message);
+        if (!request.StandIn) await FinishAsync(record, outcome.Succeeded, outcome.Message);
         if (!outcome.Succeeded)
             throw new StepFailedException($"Deployment to '{environment.Name}' failed: {outcome.Message ?? "no reason given."}");
         if (!string.IsNullOrWhiteSpace(outcome.Message)) log(outcome.Message);
@@ -292,6 +299,63 @@ internal sealed class DeploymentAccess(
         if (!outcome.Succeeded)
             throw new StepFailedException($"Publishing to '{environment.Name}' failed: {outcome.Message ?? "no reason given."}");
         return outcome.Message;
+    }
+
+    private IDataProvider Data(DeploymentEnvironment environment) =>
+        registry.FindData(environment.TargetTypeKey)
+        ?? throw new StepFailedException($"'{environment.Name}' is not something that holds data to query or change, such as a database.");
+
+    public async Task<System.Text.Json.Nodes.JsonArray> QueryAsync(Guid environmentId, string query, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        return await Data(environment).QueryAsync(await ContextAsync(environment, ct), query, ct);
+    }
+
+    public async Task RunScriptAsync(Guid environmentId, string script, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        var data = Data(environment);
+        var context = await ContextAsync(environment, ct);
+        log($"Running the script on '{environment.Name}' through '{environment.HostingConnection!.Name}'.");
+        await ExclusivelyAsync(environment, () => data.RunScriptAsync(context, script, log, ct), ct);
+    }
+
+    public async Task ReplaceWithCopyAsync(Guid environmentId, Guid fromEnvironmentId, CancellationToken ct)
+    {
+        var environment = Environment(environmentId);
+        var from = Environment(fromEnvironmentId);
+        if (environment.Id == from.Id)
+            throw new StepFailedException($"'{environment.Name}' cannot be replaced with a copy of itself.");
+        var data = Data(environment);
+        if (from.TargetTypeKey != environment.TargetTypeKey)
+            throw new StepFailedException($"'{from.Name}' is not the same kind of thing as '{environment.Name}', so it cannot be copied over it.");
+        var target = await ContextAsync(environment, ct);
+        var source = await ContextAsync(from, ct);
+        log($"Replacing '{environment.Name}' with a copy of '{from.Name}'.");
+        await ExclusivelyAsync(environment, () => data.ReplaceWithCopyAsync(target, source, log, ct), ct);
+    }
+
+    /// <summary>One change at a time per environment, the same rule deployments follow.</summary>
+    private async Task ExclusivelyAsync(DeploymentEnvironment environment, Func<Task> action, CancellationToken ct)
+    {
+        var gate = locks.For(environment.Id);
+        if (!gate.Wait(0, ct))
+        {
+            log($"Waiting for another change to '{environment.Name}' to finish.");
+            await gate.WaitAsync(ct);
+        }
+        try
+        {
+            await action();
+        }
+        catch (ProviderException ex)
+        {
+            throw new StepFailedException(ex.Message);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public Task<bool> HasSucceededAsync(Guid environmentId, SourceItem item, CancellationToken ct)
