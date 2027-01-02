@@ -192,6 +192,17 @@ leave out of `environments` or `operations` is deleted.
   database, for example) and fails with a clear message for the others.
 - `data.download-new` mirrors the files an environment holds (a storage account, for example) into a
   folder of the file area: only new and changed files are fetched, nothing is deleted.
+- Every step type has one more field, `onlyWhen`: a reference to an earlier step's result
+  (`"${status.0.pending}"`). When set, the step is skipped (summary `Skipped`, no output) if that value is
+  empty, 0 or false. Conditions are only ever this: an earlier step decides.
+- Database work is composed from `source.download` (unpacks a build's artifact into a folder of the file
+  area; later steps name its files as `${files.path}/name.sql`), `data.query` (rows of a query file; changes
+  nothing), `data.compare` (a query's rows against a JSON file of expected rows), `data.run-script`
+  (**changes the database**) and `data.replace-with-copy` (**destroys what the replaced environment held**;
+  refused unless that environment's own settings allow it). The SQL comes from the project's builds, not
+  from the operation. Treat a run containing the last two like a deployment: look before starting it.
+- `deploy.artifact` with `"standIn": "true"` deploys a temporary stand-in (a maintenance page) without
+  recording the item as deployed.
 - File steps (`file.*`) work only inside the server's file area; write paths relative to it
   (`backups/site/daily`), never absolute. `file.keep-newest` deletes files.
 - Validation errors come back as a 400 with a precise message per problem; fix and resend.

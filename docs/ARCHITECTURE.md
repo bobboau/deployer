@@ -18,7 +18,7 @@ So there are exactly three things that vary, and each is a plugin point:
 | Which hosting service, and how it is reached | `IHostingProvider` | Azure (a subscription) | AWS, on-premises, … |
 | What is deployed to inside it | `IDeploymentProvider` (a target type) | Azure App Service | other Azure services, … |
 | How we sign in to either | `ICredentialType` | GitHub token; Azure service principal; Azure ambient identity | GitHub App, AWS keys, … |
-| What an operation can do | `IOperationStep` | 8 built-in steps | anything |
+| What an operation can do | `IOperationStep` | the built-in steps below | anything |
 
 **GitHub and Azure are the first implementations, not the design.** Everything outside
 `src/Deployer.Providers.*` is written as if it had never heard of them.
@@ -160,6 +160,13 @@ stored as JSON on the `Operation` row.
   selection step); otherwise references are interpolated into text.
 - Expressions are deliberately *not* a language: no conditions, functions or arithmetic. **If an operation
   needs logic, write a step type.**
+- Every step has one setting it did not declare itself, **Only when** (`onlyWhen`): a reference to an
+  earlier step's result. Filled in, the step is skipped when that value is empty, zero or false, and then
+  has no output. This is the whole of "conditions": the decision is always made by an earlier step (a
+  query that counts what there is to do, say), never by an expression. It is not an engine feature
+  either: `ProviderRegistry` wraps every registered step in `ConditionalStep`, which adds the field to the
+  step's descriptor (so forms, validation and the approval summary know it like any other field) and
+  checks it before running the step. `RunExecutor` is unchanged.
 - A step that needs the user returns `StepResult.AwaitInput` describing the prompt (select / confirm /
   text). The engine persists the run as `WaitingForInput` and stops. When the user answers, the same step
   is executed again with `IStepContext.Input` set. This is how "a dropdown populated with builds and a
@@ -175,7 +182,12 @@ stored as JSON on the `Operation` row.
 | `deploy.artifact` | Download an item's artifact and deploy it to an environment |
 | `deploy.require-deployed` | Fail unless the item was already deployed successfully to an environment |
 | `deploy.list-deployed` | List the items successfully deployed to an environment |
+| `source.download` | Download an item's artifact into a folder of the file area and unpack it, so later steps can use the files it carries |
 | `data.export` | Save the content of an environment to a file (a database to a backup file), if its target type can be exported |
+| `data.query` | Run a query from a file against an environment that holds data; the rows are the output, and nothing the query does is kept |
+| `data.compare` | Run a query from a file and compare its rows with a file of expected rows; differences are reported (and stop the run only if asked to) |
+| `data.run-script` | Run a script from a file against an environment that holds data |
+| `data.replace-with-copy` | Replace what one environment holds with a copy of what another holds, if the replaced one's settings allow it |
 | `data.download-new` | Copy the files an environment holds (a storage account) into a folder, skipping those already there unchanged; never deletes |
 | `file.copy` / `file.move` | Copy, or move/rename, a file; the destination name can hold `{date}`, `{month}`, `{name}`, `{ext}`… |
 | `file.compress` | Replace a file with a zip of it, unless it is compressed already |
@@ -205,6 +217,27 @@ made belongs to the provider. A database is modelled this way (a server and logi
 connection, one database is an environment whose target type exports and refuses deployments), so it needed
 no new kind of record, form or endpoint. `IFileSourceProvider` is the same idea for target types that hold
 files: the provider lists and opens them, and `data.download-new` decides which to fetch and where they go.
+
+**Data.** `IDataProvider` is a third optional half of a target type, for one that holds data which can
+be asked questions and changed by scripts: `QueryAsync` (must undo whatever the query did), `RunScriptAsync`
+and `ReplaceWithCopyAsync`. The steps above are deliberately ignorant of what the data is. **The queries
+and scripts are files the project's own builds carry** (`source.download` puts them in the file area), so
+what "is anything pending", "is the structure as expected" and "apply the change" mean is decided by the
+project, in its repository, reviewed with its code. Deployer never knows which migration tool a project
+uses, and never runs a project's code: it runs the SQL a build shipped. A database change before a
+deployment is then composition: download the build's scripts, `data.query` its status script, and give
+the steps that change things an **Only when** that refers to the answer, so a build with nothing to change
+is simply deployed.
+
+- Replacing is destructive, so the *replaced* environment must say it allows it (a setting of its target
+  type, part of the approved state). A provider must refuse otherwise; the step cannot override that.
+- `deploy.artifact` has a **Stand-in** setting for a package that only takes the real one's place for a
+  while (a maintenance page while a database changes). It is deployed like any other but not written to
+  the deployment history, so `deploy.require-deployed` and the "what is deployed where" cards never
+  mistake it for the item itself.
+- Not built yet: a step that asks yes or no and undoes what the run did on "no", and a step that takes a
+  named copy of a database to restore from. Both are needed before an operation changes a database whose
+  content matters; until then the only way to decline is to cancel the run.
 
 ### Schedules
 

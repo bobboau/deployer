@@ -40,6 +40,7 @@ public static class CoreServices
         services.AddSingleton<IOperationStep, ListBuildsStep>();
         services.AddSingleton<IOperationStep, ListTagsStep>();
         services.AddSingleton<IOperationStep, ListMergesStep>();
+        services.AddSingleton<IOperationStep, DownloadArtifactStep>();
         services.AddSingleton<IOperationStep, SelectStep>();
         services.AddSingleton<IOperationStep, ConfirmStep>();
         services.AddSingleton<IOperationStep, SecretStep>();
@@ -50,6 +51,10 @@ public static class CoreServices
         services.AddSingleton<IOperationStep, PublishCommitStep>();
         services.AddSingleton<IOperationStep, ExportToFileStep>();
         services.AddSingleton<IOperationStep, DownloadNewFilesStep>();
+        services.AddSingleton<IOperationStep, QueryDataStep>();
+        services.AddSingleton<IOperationStep, CompareDataStep>();
+        services.AddSingleton<IOperationStep, RunScriptStep>();
+        services.AddSingleton<IOperationStep, ReplaceWithCopyStep>();
         services.AddSingleton<IOperationStep, CopyFileStep>();
         services.AddSingleton<IOperationStep, MoveFileStep>();
         services.AddSingleton<IOperationStep, CompressFileStep>();

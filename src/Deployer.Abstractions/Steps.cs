@@ -96,6 +96,8 @@ public interface IFileAccess
 /// <summary>The step's configured values, with <c>${step.path}</c> references to earlier outputs resolved.</summary>
 public interface IStepConfig
 {
+    /// <summary>True when something was typed for the key, whatever it resolves to.</summary>
+    bool Has(string key);
     /// <summary>The value as text, references interpolated. Null when blank.</summary>
     string? GetString(string key);
     string RequireString(string key);
@@ -117,6 +119,8 @@ public interface ISourceAccess
     Task<IReadOnlyList<SourceItem>> ListTagsAsync(SourceQuery query, CancellationToken ct);
     Task<IReadOnlyList<SourceItem>> ListMergesAsync(SourceQuery query, CancellationToken ct);
     Task<IReadOnlyList<FieldOption>> ListBranchesAsync(CancellationToken ct);
+    /// <summary>Opens an artifact of an item that one of the List methods returned.</summary>
+    Task<Stream> OpenArtifactAsync(SourceArtifact artifact, CancellationToken ct);
 }
 
 public sealed record DeployRequest
@@ -127,6 +131,11 @@ public sealed record DeployRequest
     public string? ArtifactPattern { get; init; }
     /// <summary>When the artifact is an archive holding exactly one archive, deploy the inner one.</summary>
     public bool UnwrapInnerArchive { get; init; }
+    /// <summary>
+    /// True for something that only stands in for a while (a maintenance page). It is deployed like anything
+    /// else but not written to the deployment history, so the item does not count as deployed there.
+    /// </summary>
+    public bool StandIn { get; init; }
 }
 
 public interface IDeploymentAccess
@@ -149,4 +158,10 @@ public interface IDeploymentAccess
     Task<string?> PublishAsync(Guid environmentId, PublishRequest request, CancellationToken ct);
     /// <summary>Items successfully deployed to the environment, most recent first, each once.</summary>
     Task<IReadOnlyList<SourceItem>> ListDeployedAsync(Guid environmentId, int limit, CancellationToken ct);
+    /// <summary>The rows a query returns from an environment that holds data; nothing the query does is kept. Fails the step if the environment is not that kind.</summary>
+    Task<JsonArray> QueryAsync(Guid environmentId, string query, CancellationToken ct);
+    /// <summary>Runs a script that changes an environment that holds data. Throws <see cref="StepFailedException"/> on failure.</summary>
+    Task RunScriptAsync(Guid environmentId, string script, CancellationToken ct);
+    /// <summary>Replaces what one environment holds with a copy of what another of the same kind holds.</summary>
+    Task ReplaceWithCopyAsync(Guid environmentId, Guid fromEnvironmentId, CancellationToken ct);
 }

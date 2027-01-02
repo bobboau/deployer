@@ -26,6 +26,12 @@ public sealed class DeployArtifactStep : IOperationStep
                 Key = "unwrap", Label = "Unwrap inner archive", Kind = FieldKind.Boolean,
                 Help = "When the artifact is a zip containing exactly one zip, deploy the inner one.",
             },
+            new()
+            {
+                Key = "standIn", Label = "Stand-in", Kind = FieldKind.Boolean,
+                Help = "For something that only takes the place of the real thing for a while, such as a maintenance page. "
+                       + "It is deployed, but not recorded: the item does not count as deployed to this environment.",
+            },
         ],
     };
 
@@ -39,6 +45,7 @@ public sealed class DeployArtifactStep : IOperationStep
             Item = item,
             ArtifactPattern = context.Config.GetString("artifact"),
             UnwrapInnerArchive = context.Config.GetBool("unwrap"),
+            StandIn = context.Config.GetBool("standIn"),
         }, ct);
         return new StepResult.Completed(CoreJson.ToNode(item), $"{item.Label} → {context.Deployments.EnvironmentName(environment)}");
     }

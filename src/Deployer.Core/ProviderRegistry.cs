@@ -15,6 +15,7 @@ public sealed class ProviderRegistry
     private readonly Dictionary<string, IExportProvider> _exports;
     private readonly Dictionary<string, IFileSourceProvider> _fileSources;
     private readonly Dictionary<string, IPublishProvider> _publishers;
+    private readonly Dictionary<string, IDataProvider> _data;
     private readonly Dictionary<string, ICredentialType> _credentialTypes;
     private readonly Dictionary<string, IOperationStep> _steps;
 
@@ -25,6 +26,7 @@ public sealed class ProviderRegistry
         IEnumerable<IExportProvider> exports,
         IEnumerable<IFileSourceProvider> fileSources,
         IEnumerable<IPublishProvider> publishers,
+        IEnumerable<IDataProvider> data,
         IEnumerable<ICredentialType> credentialTypes,
         IEnumerable<IOperationStep> steps)
     {
@@ -43,8 +45,12 @@ public sealed class ProviderRegistry
         _publishers = Index(publishers, x => x.TargetTypeKey, "publish provider");
         foreach (var publisher in _publishers.Keys.Where(k => !_deployments.ContainsKey(k)))
             throw new InvalidOperationException($"A publish provider is registered for target type '{publisher}', which is not registered.");
+        _data = Index(data, x => x.TargetTypeKey, "data provider");
+        foreach (var held in _data.Keys.Where(k => !_deployments.ContainsKey(k)))
+            throw new InvalidOperationException($"A data provider is registered for target type '{held}', which is not registered.");
         _credentialTypes = Index(credentialTypes, x => x.Descriptor.Key, "credential type");
-        _steps = Index(steps, x => x.Descriptor.Key, "step type");
+        // Every step type, whoever wrote it, can be made to run only when an earlier step's result says so.
+        _steps = Index(steps.Select(IOperationStep (s) => new Steps.ConditionalStep(s)), x => x.Descriptor.Key, "step type");
     }
 
     public ISourceProvider? FindSource(string key) => _sources.GetValueOrDefault(key);
@@ -53,6 +59,7 @@ public sealed class ProviderRegistry
     public IExportProvider? FindExport(string key) => _exports.GetValueOrDefault(key);
     public IFileSourceProvider? FindFileSource(string key) => _fileSources.GetValueOrDefault(key);
     public IPublishProvider? FindPublish(string key) => _publishers.GetValueOrDefault(key);
+    public IDataProvider? FindData(string key) => _data.GetValueOrDefault(key);
     public ICredentialType? FindCredentialType(string key) => _credentialTypes.GetValueOrDefault(key);
     public IOperationStep? FindStep(string key) => _steps.GetValueOrDefault(key);
 

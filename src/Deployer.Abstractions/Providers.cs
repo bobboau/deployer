@@ -146,6 +146,34 @@ public sealed record PublishVersion(string Id, string Label, string? Description
 /// <param name="Secret">A secret typed for this run (a signing password, say), if the operation asks for one. Never log or store it.</param>
 public sealed record PublishRequest(SourceItem Item, string? Version, string? Secret);
 
+/// <summary>
+/// Optional second half of a target type: it holds data that can be asked questions and changed by scripts
+/// (a database, for example). Registered beside the <see cref="IDeploymentProvider"/> with the same key.
+/// What the queries and scripts say is the operation's business: they come from files, usually ones the
+/// project's own builds carry. The provider only runs them.
+/// </summary>
+public interface IDataProvider
+{
+    /// <summary>The key of the target type whose data this is.</summary>
+    string TargetTypeKey { get; }
+
+    /// <summary>
+    /// The rows a query returns, each an object of column name to value. Whatever the query does must be
+    /// undone before this returns: asking never changes anything.
+    /// </summary>
+    Task<System.Text.Json.Nodes.JsonArray> QueryAsync(DeploymentContext context, string query, CancellationToken ct);
+
+    /// <summary>Runs a script that may change the data. Messages the script prints go to <paramref name="log"/>.</summary>
+    Task RunScriptAsync(DeploymentContext context, string script, Action<string> log, CancellationToken ct);
+
+    /// <summary>
+    /// Replaces everything <paramref name="target"/> holds with a copy of what <paramref name="source"/>
+    /// holds. Must refuse unless the target's own settings say it may be replaced, and should leave the
+    /// target as it was when the copy cannot be made.
+    /// </summary>
+    Task ReplaceWithCopyAsync(DeploymentContext target, DeploymentContext source, Action<string> log, CancellationToken ct);
+}
+
 /// <summary>A file held by an environment: its path there (folders separated by /), size and time.</summary>
 public sealed record RemoteFile(string Path, long Size, DateTime? ModifiedUtc);
 

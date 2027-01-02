@@ -54,8 +54,11 @@ public sealed class FakeSource : ISourceProvider
     public Task<IReadOnlyList<SourceItem>> ListMergesAsync(ProviderContext context, SourceQuery query, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<SourceItem>>([.. Merges.Where(m => query.Branch is null || m.Branch == query.Branch)]);
 
+    /// <summary>What an artifact holds, by id, when it is more than the usual line of text (a zip, say).</summary>
+    public Dictionary<string, byte[]> ArtifactBytes { get; } = [];
+
     public Task<Stream> OpenArtifactAsync(ProviderContext context, SourceArtifact artifact, CancellationToken ct) =>
-        Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes($"contents of {artifact.Id}")));
+        Task.FromResult<Stream>(new MemoryStream(ArtifactBytes.GetValueOrDefault(artifact.Id) ?? Encoding.UTF8.GetBytes($"contents of {artifact.Id}")));
 
     public Task<ProviderTestResult> TestAsync(ProviderContext context, CancellationToken ct) =>
         Task.FromResult(new ProviderTestResult(true, "ok"));
@@ -113,6 +116,7 @@ public sealed class FakeTarget : IDeploymentProvider
         [
             new() { Key = "region", Label = "Region" },
             new() { Key = "target", Label = "Target", Required = true, Lookup = true, DependsOn = ["region"] },
+            new() { Key = "replaceable", Label = "May be replaced", Kind = FieldKind.Boolean },
         ],
     };
 
@@ -209,5 +213,45 @@ public sealed class FakePublisher : IPublishProvider
         log($"Building {request.Item.CommitSha} with {request.Secret}");
         Published.Add((context.Get("target") ?? "", request.Item.CommitSha ?? "", request.Version, request.Secret));
         return Task.FromResult(new DeploymentOutcome(true, $"Published as {request.Version}"));
+    }
+}
+
+/// <summary>Makes the fake target hold data: each target is a list of the scripts run on it, which a copy takes along.</summary>
+public sealed class FakeData : IDataProvider
+{
+    public string TargetTypeKey => "fake-target";
+    /// <summary>The scripts run on each target, in order.</summary>
+    public Dictionary<string, List<string>> Scripts { get; } = [];
+    /// <summary>Everything that was done, in order: "query stg", "script stg", "copy prod to stg".</summary>
+    public List<string> Done { get; } = [];
+    /// <summary>What a query returns, given the target and the query's text. Default: one row counting the scripts run.</summary>
+    public Func<string, string, System.Text.Json.Nodes.JsonArray>? Answer { get; set; }
+
+    private List<string> On(string target) => Scripts.TryGetValue(target, out var list) ? list : Scripts[target] = [];
+
+    public Task<System.Text.Json.Nodes.JsonArray> QueryAsync(DeploymentContext context, string query, CancellationToken ct)
+    {
+        var target = context.Require("target");
+        Done.Add($"query {target}");
+        return Task.FromResult(Answer?.Invoke(target, query)
+            ?? new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["scripts"] = On(target).Count }));
+    }
+
+    public Task RunScriptAsync(DeploymentContext context, string script, Action<string> log, CancellationToken ct)
+    {
+        var target = context.Require("target");
+        if (script.Contains("FAIL")) throw new ProviderException("The script said FAIL.");
+        log($"ran on {target}");
+        Done.Add($"script {target}");
+        On(target).Add(script);
+        return Task.CompletedTask;
+    }
+
+    public Task ReplaceWithCopyAsync(DeploymentContext target, DeploymentContext source, Action<string> log, CancellationToken ct)
+    {
+        if (target.Get("replaceable") != "true") throw new ProviderException($"'{target.Get("target")}' may not be replaced.");
+        Done.Add($"copy {source.Require("target")} to {target.Require("target")}");
+        Scripts[target.Require("target")] = [.. On(source.Require("target"))];
+        return Task.CompletedTask;
     }
 }

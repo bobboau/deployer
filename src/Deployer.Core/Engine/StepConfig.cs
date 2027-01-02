@@ -6,6 +6,8 @@ namespace Deployer.Core.Engine;
 
 internal sealed class StepConfig(IReadOnlyDictionary<string, string?> raw, JsonObject variables) : IStepConfig
 {
+    public bool Has(string key) => !string.IsNullOrWhiteSpace(raw.GetValueOrDefault(key));
+
     public string? GetString(string key) => Expressions.EvaluateText(raw.GetValueOrDefault(key), variables);
 
     public string RequireString(string key) =>
