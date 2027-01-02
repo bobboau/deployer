@@ -33,6 +33,46 @@ public static partial class Expressions
         return JsonValue.Create(Reference().Replace(trimmed, m => ToText(Resolve(m.Groups[1].Value, variables))));
     }
 
+    /// <summary>True when the value is exactly one reference and nothing else.</summary>
+    public static bool IsOneReference(string? template)
+    {
+        var trimmed = template?.Trim() ?? "";
+        var match = Reference().Match(trimmed);
+        return match.Success && match.Length == trimmed.Length;
+    }
+
+    /// <summary>
+    /// What a value that must be exactly one reference refers to, for a decision that must not be made on a
+    /// slip of the pen. Unlike <see cref="Evaluate"/>, a path that leads nowhere (a property the step's output
+    /// does not have, an item past the end of a list) fails. Only a step that had no output at all (it was
+    /// skipped) yields nothing, whatever the path says of it.
+    /// </summary>
+    public static JsonNode? EvaluateReference(string? template, JsonObject variables)
+    {
+        if (!IsOneReference(template))
+            throw new StepFailedException($"'{template?.Trim()}' must be one reference to an earlier step's result, such as ${{status.0.pending}}.");
+        var path = Reference().Match(template!).Groups[1].Value;
+        var parts = path.Split('.');
+        if (!variables.TryGetPropertyValue(parts[0], out var node))
+            throw new StepFailedException($"'${{{path}}}' refers to '{parts[0]}', but no earlier step with that name has run.");
+        if (node is null) return null;
+
+        foreach (var part in parts.Skip(1))
+        {
+            node = node switch
+            {
+                JsonObject o when o.TryGetPropertyValue(part, out var child) => child,
+                JsonArray a when int.TryParse(part, out var i) && i >= 0 && i < a.Count => a[i],
+                JsonArray a when int.TryParse(part, out _) =>
+                    throw new StepFailedException($"'${{{path}}}' asks for item {part} of a list that has {a.Count}."),
+                _ => throw new StepFailedException($"'${{{path}}}' leads nowhere: there is no '{part}' in what '{parts[0]}' produced."),
+            };
+            if (node is null && part != parts[^1])
+                throw new StepFailedException($"'${{{path}}}' leads nowhere: '{part}' is empty in what '{parts[0]}' produced.");
+        }
+        return node?.DeepClone();
+    }
+
     public static string? EvaluateText(string? template, JsonObject variables)
     {
         var text = ToText(Evaluate(template, variables));

@@ -111,13 +111,12 @@ internal sealed class DeploymentAccess(
             ArtifactName = artifact.Name,
             Status = DeploymentStatus.InProgress,
             StartedAt = DateTime.UtcNow,
+            // Recorded, so that "what is deployed where" tells the truth while it is there, and marked, so
+            // that the item never counts as having been deployed.
+            StandIn = request.StandIn,
         };
-        // A stand-in is deployed like anything else, but the history must not say the item itself went there.
-        if (!request.StandIn)
-        {
-            db.Deployments.Add(record);
-            await db.SaveChangesAsync(ct);
-        }
+        db.Deployments.Add(record);
+        await db.SaveChangesAsync(ct);
 
         DeploymentOutcome outcome;
         var directory = Path.Combine(Path.GetTempPath(), "deployer", record.Id.ToString("N"));
@@ -152,7 +151,7 @@ internal sealed class DeploymentAccess(
         }
         catch (OperationCanceledException)
         {
-            if (!request.StandIn) await FinishAsync(record, false, "Cancelled.");
+            await FinishAsync(record, false, "Cancelled.");
             throw;
         }
         catch (Exception ex)
@@ -165,7 +164,7 @@ internal sealed class DeploymentAccess(
             try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); } catch (IOException) { }
         }
 
-        if (!request.StandIn) await FinishAsync(record, outcome.Succeeded, outcome.Message);
+        await FinishAsync(record, outcome.Succeeded, outcome.Message);
         if (!outcome.Succeeded)
             throw new StepFailedException($"Deployment to '{environment.Name}' failed: {outcome.Message ?? "no reason given."}");
         if (!string.IsNullOrWhiteSpace(outcome.Message)) log(outcome.Message);
@@ -311,13 +310,13 @@ internal sealed class DeploymentAccess(
         return await Data(environment).QueryAsync(await ContextAsync(environment, ct), query, ct);
     }
 
-    public async Task RunScriptAsync(Guid environmentId, string script, CancellationToken ct)
+    public async Task RunScriptAsync(Guid environmentId, string script, bool allOrNothing, CancellationToken ct)
     {
         var environment = Environment(environmentId);
         var data = Data(environment);
         var context = await ContextAsync(environment, ct);
         log($"Running the script on '{environment.Name}' through '{environment.HostingConnection!.Name}'.");
-        await ExclusivelyAsync(environment, () => data.RunScriptAsync(context, script, log, ct), ct);
+        await ExclusivelyAsync(environment, () => data.RunScriptAsync(context, script, allOrNothing, log, ct), ct);
     }
 
     public async Task ReplaceWithCopyAsync(Guid environmentId, Guid fromEnvironmentId, CancellationToken ct)
@@ -363,14 +362,14 @@ internal sealed class DeploymentAccess(
         var environment = Environment(environmentId);
         return db.Deployments.AnyAsync(d =>
             d.EnvironmentId == environment.Id && d.ItemKind == item.Kind && d.ItemId == item.Id &&
-            d.Status == DeploymentStatus.Succeeded, ct);
+            d.Status == DeploymentStatus.Succeeded && !d.StandIn, ct);
     }
 
     public async Task<IReadOnlyList<SourceItem>> ListDeployedAsync(Guid environmentId, int limit, CancellationToken ct)
     {
         var environment = Environment(environmentId);
         var records = await db.Deployments.AsNoTracking()
-            .Where(d => d.EnvironmentId == environment.Id && d.Status == DeploymentStatus.Succeeded)
+            .Where(d => d.EnvironmentId == environment.Id && d.Status == DeploymentStatus.Succeeded && !d.StandIn)
             .OrderByDescending(d => d.FinishedAt)
             .Take(Math.Max(limit, 1) * 10)
             .Select(d => new { d.ItemKind, d.ItemId, d.ItemJson })

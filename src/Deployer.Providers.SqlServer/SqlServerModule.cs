@@ -249,6 +249,16 @@ public sealed partial class SqlServerDatabaseProvider : IDeploymentProvider, IEx
                     }
                     rows.Add(row);
                 }
+                // Only the first result is kept, but an error in a later statement arrives with a later one.
+                while (await reader.NextResultAsync(ct)) { }
+            }
+            // The rollback only undoes what is still inside the transaction. A file that commits or rolls it
+            // back itself has stepped outside it, and whatever it did after that is kept.
+            await using (var check = new SqlCommand("SELECT @@TRANCOUNT", connection) { CommandTimeout = 30 })
+            {
+                try { check.Transaction = transaction; }
+                catch (InvalidOperationException) { throw Escaped(database); }
+                if (Convert.ToInt32(await check.ExecuteScalarAsync(CancellationToken.None)) != 1) throw Escaped(database);
             }
             await transaction.RollbackAsync(CancellationToken.None);
             return rows;
@@ -257,7 +267,20 @@ public sealed partial class SqlServerDatabaseProvider : IDeploymentProvider, IEx
         {
             throw new ProviderException($"The query on '{database}' failed. {SqlServerConnections.Explain(ex)}", ex);
         }
+        catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
+        {
+            // The client library notices by itself when the server ended the transaction under it.
+            throw new ProviderException(Escaped(database).Message, ex);
+        }
     }
+
+    private static ProviderException Unbalanced(string database) => new(
+        $"The script for '{database}' ended the transaction it was run in: it commits or rolls back more than it begins. "
+        + "Part of what it did may have been kept; check the database. A script like that cannot be run as all or nothing.");
+
+    private static ProviderException Escaped(string database) => new(
+        $"The query file for '{database}' ended the transaction it was run in (it commits or rolls back by itself), so "
+        + "what it did may have been kept. A query file must only ask; use 'Run script on data' for changes.");
 
     private static JsonNode? Json(object value) => value switch
     {
@@ -274,7 +297,7 @@ public sealed partial class SqlServerDatabaseProvider : IDeploymentProvider, IEx
     [GeneratedRegex(@"^[ \t]*GO[ \t]*(?:--.*)?\r?$", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
     private static partial Regex BatchSeparator();
 
-    public async Task RunScriptAsync(DeploymentContext context, string script, Action<string> log, CancellationToken ct)
+    public async Task RunScriptAsync(DeploymentContext context, string script, bool allOrNothing, Action<string> log, CancellationToken ct)
     {
         var database = context.Require(Database);
         var batches = BatchSeparator().Split(script).Where(b => !string.IsNullOrWhiteSpace(b)).ToList();
@@ -296,20 +319,47 @@ public sealed partial class SqlServerDatabaseProvider : IDeploymentProvider, IEx
             await using var connection = new SqlConnection(SqlServerConnections.For(context.Connection, database));
             connection.InfoMessage += (_, e) => messages.Enqueue(e.Message);
             await connection.OpenAsync(ct);
+            // All or nothing: one transaction around every batch. Transactions the script opens and commits
+            // itself nest inside it, so nothing is kept until the whole script has run.
+            await using var transaction = allOrNothing ? (SqlTransaction)await connection.BeginTransactionAsync(ct) : null;
+            if (transaction is not null)
+            {
+                await using var strict = new SqlCommand("SET XACT_ABORT ON", connection, transaction);
+                await strict.ExecuteNonQueryAsync(ct);
+            }
             foreach (var batch in batches)
             {
                 at++;
-                await using var command = new SqlCommand(batch, connection) { CommandTimeout = 3600 };
+                await using var command = new SqlCommand(batch, connection, transaction) { CommandTimeout = 3600 };
                 await command.ExecuteNonQueryAsync(ct);
                 Flush();
+            }
+            if (transaction is not null)
+            {
+                await using (var check = new SqlCommand("SELECT @@TRANCOUNT", connection, transaction) { CommandTimeout = 30 })
+                {
+                    if (Convert.ToInt32(await check.ExecuteScalarAsync(CancellationToken.None)) != 1) throw Unbalanced(database);
+                }
+                // Not cancellable: from here the script has either all happened or not at all.
+                await transaction.CommitAsync(CancellationToken.None);
             }
             log($"Ran {batches.Count} batch{(batches.Count == 1 ? "" : "es")} on '{database}'.");
         }
         catch (SqlException ex)
         {
             Flush();
-            // Closing the connection undoes whatever transaction the failed part of the script had open.
-            throw new ProviderException($"The script failed on '{database}' in batch {at} of {batches.Count}. {SqlServerConnections.Explain(ex)}", ex);
+            // Closing the connection undoes whatever is still in an open transaction: with "all or nothing"
+            // that is the whole script; without it, only what the script's own open transaction covered, and
+            // every batch that finished before the failure stays done.
+            var kept = allOrNothing
+                ? "Nothing the script did was kept."
+                : at > 1 ? "What the batches before it did was kept, unless the script's own transaction covered them." : "";
+            throw new ProviderException($"The script failed on '{database}' in batch {at} of {batches.Count}. {SqlServerConnections.Explain(ex)} {kept}".TrimEnd(), ex);
+        }
+        catch (InvalidOperationException ex) when (allOrNothing && ex is not ObjectDisposedException)
+        {
+            Flush();
+            throw new ProviderException(Unbalanced(database).Message, ex);
         }
     }
 
@@ -332,10 +382,10 @@ public sealed partial class SqlServerDatabaseProvider : IDeploymentProvider, IEx
             await using var master = new SqlConnection(SqlServerConnections.For(target.Connection, "master"));
             await master.OpenAsync(ct);
 
-            async Task Run(string sql)
+            async Task Run(string sql, bool mayBeCancelled = true)
             {
-                await using var command = new SqlCommand(sql, master) { CommandTimeout = 0 };
-                await command.ExecuteNonQueryAsync(ct);
+                await using var command = new SqlCommand(sql, master) { CommandTimeout = mayBeCancelled ? 0 : 600 };
+                await command.ExecuteNonQueryAsync(mayBeCancelled ? ct : CancellationToken.None);
             }
             async Task<object?> Scalar(string sql, params (string Name, object Value)[] parameters)
             {
@@ -384,24 +434,35 @@ public sealed partial class SqlServerDatabaseProvider : IDeploymentProvider, IEx
             }
             log($"Copied in {(DateTime.UtcNow - started).TotalSeconds:0} s.");
 
+            // The swap is a few quick renames. Cancelling the run is honoured up to here and not during them:
+            // stopping between two renames would leave the environment without a database under its name.
+            ct.ThrowIfCancellationRequested();
             var existed = await State(database) is not null;
             if (existed)
             {
-                if (!hosted) await Run($"ALTER DATABASE {Quote(database)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE");
-                await Run($"ALTER DATABASE {Quote(database)} MODIFY NAME = {Quote(replaced)}");
+                if (!hosted) await Run($"ALTER DATABASE {Quote(database)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE", mayBeCancelled: false);
+                try
+                {
+                    await Run($"ALTER DATABASE {Quote(database)} MODIFY NAME = {Quote(replaced)}", mayBeCancelled: false);
+                }
+                catch (SqlException)
+                {
+                    if (!hosted) await Run($"ALTER DATABASE {Quote(database)} SET MULTI_USER", mayBeCancelled: false);
+                    throw;
+                }
             }
             try
             {
-                await Run($"ALTER DATABASE {Quote(incoming)} MODIFY NAME = {Quote(database)}");
+                await Run($"ALTER DATABASE {Quote(incoming)} MODIFY NAME = {Quote(database)}", mayBeCancelled: false);
             }
             catch (SqlException) when (existed)
             {
                 // Put the old one back under its name rather than leave the environment without a database.
-                await Run($"ALTER DATABASE {Quote(replaced)} MODIFY NAME = {Quote(database)}");
-                if (!hosted) await Run($"ALTER DATABASE {Quote(database)} SET MULTI_USER");
+                await Run($"ALTER DATABASE {Quote(replaced)} MODIFY NAME = {Quote(database)}", mayBeCancelled: false);
+                if (!hosted) await Run($"ALTER DATABASE {Quote(database)} SET MULTI_USER", mayBeCancelled: false);
                 throw;
             }
-            if (existed) await Run($"DROP DATABASE {Quote(replaced)}");
+            if (existed) await Run($"DROP DATABASE {Quote(replaced)}", mayBeCancelled: false);
             log($"'{database}' is now the copy of '{from}'.");
         }
         catch (SqlException ex)

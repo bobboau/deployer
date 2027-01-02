@@ -159,12 +159,17 @@ public interface IDataProvider
 
     /// <summary>
     /// The rows a query returns, each an object of column name to value. Whatever the query does must be
-    /// undone before this returns: asking never changes anything.
+    /// undone before this returns, and the call must fail when it could not be: asking never changes
+    /// anything. The sure way to have that is a login that may only read.
     /// </summary>
     Task<System.Text.Json.Nodes.JsonArray> QueryAsync(DeploymentContext context, string query, CancellationToken ct);
 
-    /// <summary>Runs a script that may change the data. Messages the script prints go to <paramref name="log"/>.</summary>
-    Task RunScriptAsync(DeploymentContext context, string script, Action<string> log, CancellationToken ct);
+    /// <summary>
+    /// Runs a script that may change the data. Messages the script prints go to <paramref name="log"/>.
+    /// With <paramref name="allOrNothing"/>, nothing the script did may be kept when any part of it fails;
+    /// a provider that cannot promise that must refuse.
+    /// </summary>
+    Task RunScriptAsync(DeploymentContext context, string script, bool allOrNothing, Action<string> log, CancellationToken ct);
 
     /// <summary>
     /// Replaces everything <paramref name="target"/> holds with a copy of what <paramref name="source"/>

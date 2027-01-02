@@ -161,6 +161,11 @@ public class DataStepTests
         Assert.Equal(RunStatus.Succeeded, run.Status);
         Assert.Equal([("site", "contents of standin-7")], app.Target.Deployed);
         Assert.Equal("0 items", run.Steps.Single(s => s.Name == "deployed").Summary);
+
+        // But it is what is there now, and the status says so until the build itself is deployed.
+        var status = await app.Use<ProjectService, List<EnvironmentStatusDto>>(async p =>
+            await p.EnvironmentStatusAsync((await p.ListAsync(default))[0].Id, default));
+        Assert.True(status.Single(e => e.EnvironmentId == Site).CurrentIsStandIn);
     }
 
     [Fact]
@@ -224,13 +229,24 @@ public class DataStepTests
         await using var app = await App();
         Answers(app, pending: 0);
 
-        await app.Answer((await app.Start(Publish)).Id, "build:7");
-        Assert.Equal("CHANGE", File.ReadAllText(Path.Combine(app.Files, "downloads", "site", "upgrade.sql")));
-        Assert.True(File.Exists(Path.Combine(app.Files, "downloads", "site", "schema", "after.json")));
+        var first = await app.Answer((await app.Start(Publish)).Id, "build:7");
+        var folder = Path.Combine(app.Files, "downloads", "site", first.Id.ToString("N"));
+        Assert.Equal("CHANGE", File.ReadAllText(Path.Combine(folder, "upgrade.sql")));
+        Assert.True(File.Exists(Path.Combine(folder, "schema", "after.json")));
 
+        // The next run gets a folder of its own; the first run's files are not touched while they are recent.
         app.Source.ArtifactBytes["scripts-7"] = Package(("status.sql", "how many?"));
-        await app.Answer((await app.Start(Publish)).Id, "build:7");
-        Assert.False(File.Exists(Path.Combine(app.Files, "downloads", "site", "upgrade.sql")));
+        var second = await app.Answer((await app.Start(Publish)).Id, "build:7");
+        Assert.False(File.Exists(Path.Combine(app.Files, "downloads", "site", second.Id.ToString("N"), "upgrade.sql")));
+        Assert.True(File.Exists(Path.Combine(folder, "upgrade.sql")));
+
+        // A download long past is cleared away by the next one.
+        Directory.SetCreationTimeUtc(folder, DateTime.UtcNow.AddDays(-8));
+        if (Directory.GetCreationTimeUtc(folder) < DateTime.UtcNow.AddDays(-7)) // not every file system keeps it
+        {
+            await app.Answer((await app.Start(Publish)).Id, "build:7");
+            Assert.False(Directory.Exists(folder));
+        }
 
         // A folder holding somebody else's files is left alone.
         Directory.Delete(Path.Combine(app.Files, "downloads", "site"), recursive: true);
@@ -240,6 +256,77 @@ public class DataStepTests
         Assert.Equal(RunStatus.Failed, run.Status);
         Assert.Contains("already holds files", run.Error);
         Assert.Equal("keep", File.ReadAllText(Path.Combine(app.Files, "downloads", "site", "precious.txt")));
+    }
+
+    [Fact]
+    public async Task A_run_that_waits_uses_the_files_it_downloaded_not_those_of_a_later_run()
+    {
+        await using var app = await App();
+        Answers(app, pending: 1);
+        var waiting = await app.Answer((await app.Start(Publish)).Id, "build:7");
+        Assert.Equal(RunStatus.WaitingForInput, waiting.Status); // at "Does it look right?", with unlock.sql still to run
+
+        app.Source.ArtifactBytes["scripts-7"] = Package(
+            ("status.sql", "how many?"), ("upgrade.sql", "OTHER CHANGE"), ("unlock.sql", "OTHER UNLOCK"),
+            ("schema.sql", "what is there?"), ("schema/after.json", """[{"kind":"table","name":"Posts","definition":"wide"}]"""));
+        await app.Answer((await app.Start(Publish)).Id, "build:7");
+
+        var run = await app.Answer(waiting.Id, "yes");
+        Assert.Equal(RunStatus.Succeeded, run.Status);
+        Assert.Equal("UNLOCK", app.Data.Scripts["testdata"][^1]);
+    }
+
+    [Fact]
+    public async Task Only_when_that_leads_nowhere_fails_the_run_instead_of_skipping()
+    {
+        var steps = Steps();
+        steps.Single(s => s.Name == "upgrade").Config["onlyWhen"] = "${status.0.pendng}";
+        await using var app = await App(steps: steps);
+        Answers(app, pending: 1);
+
+        var run = await app.Answer((await app.Start(Publish)).Id, "build:7");
+
+        Assert.Equal(RunStatus.Failed, run.Status);
+        Assert.Contains("there is no 'pendng'", run.Error);
+        Assert.DoesNotContain("script testdata", app.Data.Done);
+        Assert.DoesNotContain(app.Target.Deployed, d => d.Contents == "contents of site-7"); // the build was not deployed
+
+        // A query that returns no row at all is a mistake too, not a "no".
+        await using var empty = await App();
+        empty.Data.Answer = (_, _) => [];
+        run = await empty.Answer((await empty.Start(Publish)).Id, "build:7");
+        Assert.Equal(RunStatus.Failed, run.Status);
+        Assert.Contains("item 0 of a list that has 0", run.Error);
+    }
+
+    [Fact]
+    public async Task A_step_that_depends_on_a_skipped_step_is_skipped_and_only_when_must_be_one_reference()
+    {
+        var steps = Steps();
+        steps.Single(s => s.Name == "ok").Config["onlyWhen"] = "${check.matches}"; // check is skipped when nothing is pending
+        await using var app = await App(steps: steps);
+        Answers(app, pending: 0);
+        var run = await app.Answer((await app.Start(Publish)).Id, "build:7");
+        Assert.Equal(RunStatus.Succeeded, run.Status);
+        Assert.Equal("Skipped", run.Steps.Single(s => s.Name == "ok").Summary);
+
+        steps = Steps();
+        steps.Single(s => s.Name == "deploy").Config["onlyWhen"] = "yes";
+        var error = await Assert.ThrowsAsync<ValidationFailedException>(() => App(steps: steps));
+        Assert.Contains(error.Errors, e => e.Contains("Only when must be one reference"));
+    }
+
+    [Fact]
+    public async Task A_script_is_all_or_nothing_unless_the_step_says_to_keep_what_was_done()
+    {
+        var steps = Steps();
+        steps.Single(s => s.Name == "unlock").Config["partial"] = "true";
+        await using var app = await App(steps: steps);
+        Answers(app, pending: 1);
+        var run = await app.Answer((await app.Start(Publish)).Id, "build:7");
+        run = await app.Answer(run.Id, "yes");
+        Assert.Equal(RunStatus.Succeeded, run.Status);
+        Assert.Equal([true, false], app.Data.AllOrNothing); // upgrade, then unlock
     }
 
     [Fact]

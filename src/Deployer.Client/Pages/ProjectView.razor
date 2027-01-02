@@ -86,6 +86,10 @@
                 else
                 {
                     <div class="env-current" title="@environment.CurrentLabel">@environment.CurrentLabel</div>
+                    @if (environment.CurrentIsStandIn)
+                    {
+                        <div class="@Format.StatusClass("Failed")">A stand-in is in place, not the build itself</div>
+                    }
                     <div class="muted">Deployed @Format.When(environment.DeployedAt)</div>
                 }
                 @if (environment.LastAttemptStatus is "Failed" or "InProgress")

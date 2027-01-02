@@ -30,7 +30,8 @@ public sealed class DeployArtifactStep : IOperationStep
             {
                 Key = "standIn", Label = "Stand-in", Kind = FieldKind.Boolean,
                 Help = "For something that only takes the place of the real thing for a while, such as a maintenance page. "
-                       + "It is deployed, but not recorded: the item does not count as deployed to this environment.",
+                       + "It is deployed and shown as what is there until something else is deployed, but the item "
+                       + "does not count as deployed to this environment.",
             },
         ],
     };

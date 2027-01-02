@@ -194,15 +194,19 @@ leave out of `environments` or `operations` is deleted.
   folder of the file area: only new and changed files are fetched, nothing is deleted.
 - Every step type has one more field, `onlyWhen`: a reference to an earlier step's result
   (`"${status.0.pending}"`). When set, the step is skipped (summary `Skipped`, no output) if that value is
-  empty, 0 or false. Conditions are only ever this: an earlier step decides.
-- Database work is composed from `source.download` (unpacks a build's artifact into a folder of the file
-  area; later steps name its files as `${files.path}/name.sql`), `data.query` (rows of a query file; changes
-  nothing), `data.compare` (a query's rows against a JSON file of expected rows), `data.run-script`
-  (**changes the database**) and `data.replace-with-copy` (**destroys what the replaced environment held**;
+  empty, 0 or false. Conditions are only ever this: an earlier step decides. It must be exactly one
+  reference, and one that leads nowhere (a misspelt column, a query with no rows) fails the run rather
+  than skipping; a reference to a step that was itself skipped skips.
+- Database work is composed from `source.download` (unpacks a build's artifact into a folder of the run's
+  own inside the one named; later steps name its files as `${files.path}/name.sql`), `data.query` (rows of
+  a query file; what it does is rolled back, which only a read-only login makes certain), `data.compare`
+  (a query's rows against a JSON file of expected rows), `data.run-script` (**changes the database**; all
+  or nothing unless `"partial": "true"`) and `data.replace-with-copy` (**destroys what the replaced environment held**;
   refused unless that environment's own settings allow it). The SQL comes from the project's builds, not
   from the operation. Treat a run containing the last two like a deployment: look before starting it.
 - `deploy.artifact` with `"standIn": "true"` deploys a temporary stand-in (a maintenance page) without
-  recording the item as deployed.
+  counting the item as deployed; environment status shows it with `currentIsStandIn`, and the history with
+  `standIn`.
 - File steps (`file.*`) work only inside the server's file area; write paths relative to it
   (`backups/site/daily`), never absolute. `file.keep-newest` deletes files.
 - Validation errors come back as a 400 with a precise message per problem; fix and resend.

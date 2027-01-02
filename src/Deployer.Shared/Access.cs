@@ -163,6 +163,8 @@ public sealed class DeploymentDto
     public string ItemId { get; set; } = "";
     public string ItemLabel { get; set; } = "";
     public string ArtifactName { get; set; } = "";
+    /// <summary>True when this only stood in for the item (a maintenance page); the item does not count as deployed by it.</summary>
+    public bool StandIn { get; set; }
     public string Status { get; set; } = "";
     public string? Message { get; set; }
     public DateTime StartedAt { get; set; }

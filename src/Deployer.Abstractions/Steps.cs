@@ -98,6 +98,12 @@ public interface IStepConfig
 {
     /// <summary>True when something was typed for the key, whatever it resolves to.</summary>
     bool Has(string key);
+    /// <summary>
+    /// What a value that must be exactly one reference refers to. Fails the step when the reference leads
+    /// nowhere (a misspelt property, say), so that a decision is never made on a mistake. Null only when the
+    /// value it names is empty or the step it names had no output.
+    /// </summary>
+    System.Text.Json.Nodes.JsonNode? GetReference(string key);
     /// <summary>The value as text, references interpolated. Null when blank.</summary>
     string? GetString(string key);
     string RequireString(string key);
@@ -132,8 +138,8 @@ public sealed record DeployRequest
     /// <summary>When the artifact is an archive holding exactly one archive, deploy the inner one.</summary>
     public bool UnwrapInnerArchive { get; init; }
     /// <summary>
-    /// True for something that only stands in for a while (a maintenance page). It is deployed like anything
-    /// else but not written to the deployment history, so the item does not count as deployed there.
+    /// True for something that only stands in for a while (a maintenance page). It is deployed and recorded
+    /// like anything else, but marked: it shows as what is there now, and the item does not count as deployed.
     /// </summary>
     public bool StandIn { get; init; }
 }
@@ -161,7 +167,7 @@ public interface IDeploymentAccess
     /// <summary>The rows a query returns from an environment that holds data; nothing the query does is kept. Fails the step if the environment is not that kind.</summary>
     Task<JsonArray> QueryAsync(Guid environmentId, string query, CancellationToken ct);
     /// <summary>Runs a script that changes an environment that holds data. Throws <see cref="StepFailedException"/> on failure.</summary>
-    Task RunScriptAsync(Guid environmentId, string script, CancellationToken ct);
+    Task RunScriptAsync(Guid environmentId, string script, bool allOrNothing, CancellationToken ct);
     /// <summary>Replaces what one environment holds with a copy of what another of the same kind holds.</summary>
     Task ReplaceWithCopyAsync(Guid environmentId, Guid fromEnvironmentId, CancellationToken ct);
 }

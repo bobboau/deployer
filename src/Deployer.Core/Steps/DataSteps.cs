@@ -43,6 +43,7 @@ public sealed class DownloadArtifactStep : IOperationStep
 {
     /// <summary>Marks a folder as one this step made, so that it only ever empties folders of its own.</summary>
     private const string Marker = ".downloaded-artifact";
+    private static readonly TimeSpan KeptFor = TimeSpan.FromDays(7);
 
     public StepTypeDescriptor Descriptor { get; } = new()
     {
@@ -51,8 +52,9 @@ public sealed class DownloadArtifactStep : IOperationStep
         Category = StepFields.Source,
         Description = "Downloads an artifact of a release or build into a folder of the server's file area and unpacks it, "
                       + "so that later steps can use the files it carries (scripts to run on a database, for example). "
-                      + "The folder holds only the newest download: what an earlier run put there is removed.",
-        Output = "The folder: ${name.path}, and ${name.files}, the names of the files in it. Refer to one file as ${name.path}/file.sql.",
+                      + "Each run gets a folder of its own inside the one named here, so a run only ever uses the files "
+                      + "it downloaded itself; downloads older than a week are removed.",
+        Output = "This run's folder: ${name.path}, and ${name.files}, the names of the files in it. Refer to one file as ${name.path}/file.sql.",
         Fields =
         [
             StepFields.Item("The release or build whose artifact to download."),
@@ -64,7 +66,8 @@ public sealed class DownloadArtifactStep : IOperationStep
             new()
             {
                 Key = "to", Label = "Folder", Required = true, Placeholder = "downloads/site/scripts",
-                Help = "Where the files go, inside the server's file area. A folder for this step alone: it is emptied first.",
+                Help = "Where the files go, inside the server's file area. A folder for this step alone: it holds one "
+                       + "folder per run, and old ones are removed.",
             },
             new()
             {
@@ -79,13 +82,23 @@ public sealed class DownloadArtifactStep : IOperationStep
         var item = context.Config.RequireItem("item");
         var artifact = ArtifactTools.Select(item, context.Config.GetString("artifact"));
         var relative = context.Config.RequireString("to");
-        var folder = new DirectoryInfo(context.Files.Resolve(relative));
+        var home = new DirectoryInfo(context.Files.Resolve(relative));
 
-        if (folder.Exists && folder.EnumerateFileSystemInfos().Any() && !System.IO.File.Exists(Path.Combine(folder.FullName, Marker)))
+        if (home.Exists && home.EnumerateFileSystemInfos().Any() && !System.IO.File.Exists(Path.Combine(home.FullName, Marker)))
             throw new StepFailedException($"'{relative}' already holds files that a download did not put there. Choose a folder for this step alone.");
+        home.Create();
+        System.IO.File.WriteAllText(Path.Combine(home.FullName, Marker), "");
+
+        // One folder per run: a run that waits at a prompt must find the files it downloaded, not those of
+        // a run that started after it. Folders of runs long over are cleared away.
+        foreach (var old in home.EnumerateDirectories().Where(d => d.CreationTimeUtc < DateTime.UtcNow - KeptFor))
+        {
+            try { old.Delete(recursive: true); } catch (IOException) { }
+        }
+        relative = relative.Replace('\\', '/').TrimEnd('/') + "/" + context.RunId.ToString("N");
+        var folder = new DirectoryInfo(context.Files.Resolve(relative));
         if (folder.Exists) folder.Delete(recursive: true);
         folder.Create();
-        System.IO.File.WriteAllText(Path.Combine(folder.FullName, Marker), "");
 
         var download = Path.Combine(Path.GetTempPath(), "deployer", "download-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.GetDirectoryName(download)!);
@@ -120,7 +133,6 @@ public sealed class DownloadArtifactStep : IOperationStep
         }
 
         var files = folder.EnumerateFiles("*", SearchOption.AllDirectories)
-            .Where(f => f.Name != Marker)
             .Select(f => Path.GetRelativePath(folder.FullName, f.FullName).Replace('\\', '/'))
             .Order(StringComparer.Ordinal).ToList();
         context.Log($"Unpacked {files.Count} file{(files.Count == 1 ? "" : "s")} into '{relative}'.");
@@ -143,7 +155,9 @@ public sealed class QueryDataStep : IOperationStep
         DisplayName = "Query data",
         Category = DataTools.Category,
         Description = "Runs a query from a file against one of the project's environments that holds data (a database) "
-                      + "and keeps the rows it returns for later steps. Nothing the query does is kept: it can only ask.",
+                      + "and keeps the rows it returns for later steps. What the query does is undone afterwards, and the "
+                      + "step fails if the file got round that. To be certain a query can only ask, give the "
+                      + "environment's connection a login that may only read.",
         Output = "The rows, as a list. ${name.0.column} is a column of the first row; use it in another step's 'Only when'.",
         Fields =
         [
@@ -292,11 +306,19 @@ public sealed class RunScriptStep : IOperationStep
         DisplayName = "Run script on data",
         Category = DataTools.Category,
         Description = "Runs a script from a file against one of the project's environments that holds data (a database). "
-                      + "Unlike a query, what the script does stays done. The run stops if the script fails.",
+                      + "Unlike a query, what the script does stays done. The run stops if the script fails, and then "
+                      + "nothing the script did is kept, unless 'Keep what was done' is on.",
         Fields =
         [
             StepFields.Environment("What the script changes."),
             DataTools.File("Script file", "The file holding the script.", "${files.path}/upgrade.sql"),
+            new()
+            {
+                Key = "partial", Label = "Keep what was done when it fails", Kind = FieldKind.Boolean,
+                Help = "Off: the script is all or nothing; if any part fails, the data is as it was before. "
+                       + "On: each part of the script is kept as soon as it is done, so a failure leaves the data half "
+                       + "changed. Only for a script holding something that cannot be undone as a whole.",
+            },
         ],
     };
 
@@ -304,7 +326,7 @@ public sealed class RunScriptStep : IOperationStep
     {
         var environment = context.Config.RequireEnvironment("environment");
         var path = context.Config.RequireFile("file");
-        await context.Deployments.RunScriptAsync(environment, DataTools.Read(context, "file"), ct);
+        await context.Deployments.RunScriptAsync(environment, DataTools.Read(context, "file"), allOrNothing: !context.Config.GetBool("partial"), ct);
         return new StepResult.Completed(Summary: $"{Path.GetFileName(path)} → {context.Deployments.EnvironmentName(environment)}");
     }
 }

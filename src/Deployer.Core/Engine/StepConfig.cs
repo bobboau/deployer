@@ -19,6 +19,8 @@ internal sealed class StepConfig(IReadOnlyDictionary<string, string?> raw, JsonO
     public int GetInt(string key, int fallback) =>
         int.TryParse(GetString(key), out var value) ? value : fallback;
 
+    public JsonNode? GetReference(string key) => Expressions.EvaluateReference(raw.GetValueOrDefault(key), variables);
+
     public JsonNode? GetValue(string key) => Expressions.Evaluate(raw.GetValueOrDefault(key), variables);
 
     public SourceItem RequireItem(string key)

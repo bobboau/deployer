@@ -184,6 +184,9 @@ namespace Deployer.Data.MySql.Migrations
                     b.Property<Guid?>("RunId")
                         .HasColumnType("char(36)");
 
+                    b.Property<bool>("StandIn")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<DateTime>("StartedAt")
                         .HasColumnType("datetime(6)");
 

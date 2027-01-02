@@ -219,6 +219,11 @@ public class DeploymentRecord
     /// <summary>The full item as it was when deployed, so it can be listed and redeployed later.</summary>
     public string ItemJson { get; set; } = "{}";
     public string ArtifactName { get; set; } = "";
+    /// <summary>
+    /// True for something that only took the item's place for a while (a maintenance page). It shows as what
+    /// is there, but gating and "items deployed here" leave it out.
+    /// </summary>
+    public bool StandIn { get; set; }
     public DeploymentStatus Status { get; set; }
     public string? Message { get; set; }
     public DateTime StartedAt { get; set; }

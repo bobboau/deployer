@@ -166,7 +166,11 @@ stored as JSON on the `Operation` row.
   query that counts what there is to do, say), never by an expression. It is not an engine feature
   either: `ProviderRegistry` wraps every registered step in `ConditionalStep`, which adds the field to the
   step's descriptor (so forms, validation and the approval summary know it like any other field) and
-  checks it before running the step. `RunExecutor` is unchanged.
+  checks it before running the step. `RunExecutor` is unchanged. **Skipping must be an answer, never a
+  mistake**: the value must be exactly one reference (checked on save), and a reference that leads nowhere
+  (a misspelt column, a query that returned no row) fails the run (`Expressions.EvaluateReference`),
+  because the step skipped by a slip may be the one that changes the database before a deployment. Only
+  a reference to a step that was itself skipped counts as "no", so a chain of dependent steps skips together.
 - A step that needs the user returns `StepResult.AwaitInput` describing the prompt (select / confirm /
   text). The engine persists the run as `WaitingForInput` and stops. When the user answers, the same step
   is executed again with `IStepContext.Input` set. This is how "a dropdown populated with builds and a
@@ -229,12 +233,25 @@ deployment is then composition: download the build's scripts, `data.query` its s
 the steps that change things an **Only when** that refers to the answer, so a build with nothing to change
 is simply deployed.
 
+- **A run uses the files it downloaded.** `source.download` unpacks into a folder of the run's own
+  (`<folder>/<run id>`), so a run that waits at a prompt cannot end up running the script of a build that
+  another run downloaded meanwhile. Folders older than a week are removed by the next download.
+- **A query is undone, and says so when it could not be.** The provider rolls back what a query file did
+  and must fail when the file stepped outside that (by committing for itself). That is a check, not a
+  wall: the sure way to make a query harmless is a connection whose login may only read.
+- **A script is all or nothing** unless its step has "Keep what was done when it fails" on: the provider
+  must leave the data as it was when any part of the script fails. Turn it off only for a script that
+  holds something which cannot be undone as a whole.
 - Replacing is destructive, so the *replaced* environment must say it allows it (a setting of its target
   type, part of the approved state). A provider must refuse otherwise; the step cannot override that.
+  Once the copy is made, swapping it in is not interrupted by cancelling the run. That setting is
+  Deployer's guard only: the login still has whatever rights it has on the server, so **give a database
+  that may be replaced its own connection and login**, apart from the one for a database that matters.
 - `deploy.artifact` has a **Stand-in** setting for a package that only takes the real one's place for a
-  while (a maintenance page while a database changes). It is deployed like any other but not written to
-  the deployment history, so `deploy.require-deployed` and the "what is deployed where" cards never
-  mistake it for the item itself.
+  while (a maintenance page while a database changes). It is recorded in the deployment history with a
+  mark (`DeploymentRecord.StandIn`): the "what is deployed where" card shows it as what is there now, and
+  says it is a stand-in, until something else is deployed; `deploy.require-deployed` and
+  `deploy.list-deployed` leave it out, so the item never counts as deployed by it.
 - Not built yet: a step that asks yes or no and undoes what the run did on "no", and a step that takes a
   named copy of a database to restore from. Both are needed before an operation changes a database whose
   content matters; until then the only way to decline is to cancel the run.

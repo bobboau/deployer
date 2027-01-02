@@ -306,6 +306,8 @@ public sealed class EnvironmentStatusDto
     public string TargetTypeName { get; set; } = "";
     public string Target { get; set; } = "";
     public string? CurrentLabel { get; set; }
+    /// <summary>True when what is there now only stands in for the real thing (a maintenance page).</summary>
+    public bool CurrentIsStandIn { get; set; }
     public DateTime? DeployedAt { get; set; }
     public string? LastAttemptStatus { get; set; }
 }

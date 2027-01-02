@@ -157,6 +157,7 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
                 TargetTypeName = provider?.Descriptor.DisplayName ?? environment.TargetTypeKey,
                 Target = provider?.Summarize(CoreJson.ReadConfig(environment.ConfigJson)) ?? "",
                 CurrentLabel = current?.ItemLabel,
+                CurrentIsStandIn = current?.StandIn ?? false,
                 DeployedAt = current?.FinishedAt,
                 LastAttemptStatus = last?.Status.ToString(),
             });
@@ -173,7 +174,7 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
         return [.. records.Select(d => new DeploymentDto
         {
             Id = d.Id, EnvironmentId = d.EnvironmentId, EnvironmentName = names.GetValueOrDefault(d.EnvironmentId, ""),
-            RunId = d.RunId, ItemKind = d.ItemKind, ItemId = d.ItemId, ItemLabel = d.ItemLabel, ArtifactName = d.ArtifactName,
+            RunId = d.RunId, ItemKind = d.ItemKind, ItemId = d.ItemId, ItemLabel = d.ItemLabel, ArtifactName = d.ArtifactName, StandIn = d.StandIn,
             Status = d.Status.ToString(), Message = d.Message, StartedAt = d.StartedAt, FinishedAt = d.FinishedAt,
         })];
     }
@@ -359,6 +360,8 @@ public sealed partial class ProjectService(DeployerDbContext db, ProviderRegistr
                     if (field.Kind == FieldKind.Environment && !string.IsNullOrWhiteSpace(value) &&
                         !(Guid.TryParse(value, out var environmentId) && environmentIds.Contains(environmentId)))
                         errors.Add($"{at} ({type.DisplayName}): {field.Label} refers to an environment that is not in this project.");
+                    if (field.Key == Steps.ConditionalStep.Key && !string.IsNullOrWhiteSpace(value) && !Engine.Expressions.IsOneReference(value))
+                        errors.Add($"{at} ({type.DisplayName}): {field.Label} must be one reference to an earlier step's result, such as ${{status.0.pending}}.");
                     foreach (var reference in Expressions(value).Where(r => !earlier.Contains(r)))
                         errors.Add($"{at} ({type.DisplayName}): {field.Label} refers to '${{{reference}}}', but no earlier step is named '{reference}'.");
                 }

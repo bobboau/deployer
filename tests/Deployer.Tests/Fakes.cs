@@ -237,8 +237,12 @@ public sealed class FakeData : IDataProvider
             ?? new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["scripts"] = On(target).Count }));
     }
 
-    public Task RunScriptAsync(DeploymentContext context, string script, Action<string> log, CancellationToken ct)
+    /// <summary>Whether each script run was asked to be all or nothing, in order.</summary>
+    public List<bool> AllOrNothing { get; } = [];
+
+    public Task RunScriptAsync(DeploymentContext context, string script, bool allOrNothing, Action<string> log, CancellationToken ct)
     {
+        AllOrNothing.Add(allOrNothing);
         var target = context.Require("target");
         if (script.Contains("FAIL")) throw new ProviderException("The script said FAIL.");
         log($"ran on {target}");
